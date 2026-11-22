@@ -1,11 +1,27 @@
 import { Image } from 'react-native';
-import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+
+let manipulateAsync: any = null;
+let SaveFormat: any = null;
+
+try {
+  const mod = require('expo-image-manipulator');
+  manipulateAsync = mod.manipulateAsync;
+  SaveFormat = mod.SaveFormat;
+} catch {
+  // expo-image-manipulator native module not available (e.g. Expo Go without
+  // a prebuilt). Compression is skipped — the upload path falls back to the
+  // raw image data.
+}
 
 export async function compressImageForUpload(
   uri: string,
   maxDimension = 1600,
   quality = 0.78,
 ): Promise<string> {
+  if (!manipulateAsync || !SaveFormat) {
+    return uri;
+  }
+
   const { width, height } = await new Promise<{ width: number; height: number }>((resolve, reject) => {
     Image.getSize(uri, (imageWidth, imageHeight) => {
       resolve({ width: imageWidth, height: imageHeight });

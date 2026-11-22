@@ -505,7 +505,6 @@ export function StoryViewer({ visible, onClose, storyGroups, initialGroupIndex, 
             {/* Story Media */}
             {story.video && getImageUrl(story.video) ? (
                 <VideoView
-                    key={storyVideoUri}
                     player={storyPlayer}
                     style={styles.media}
                     nativeControls={false}
