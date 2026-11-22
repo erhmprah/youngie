@@ -9,9 +9,8 @@ import { useThemeColor } from '@/hooks/use-theme-color';
 import { CustomAlert } from '@/utils/alert';
 import { authAPI } from '@/utils/api';
 import { getClientLocation, getDeviceName } from '@/utils/deviceInfo';
-import { signInWithApple } from '@/utils/apple-signin';
-import { signInWithGoogle } from '@/utils/google-signin';
-import { signInWithMagicLink, supabase } from '@/utils/supabase';
+import { signInWithAppleFirebase, signInWithGoogleFirebase, sendSignInLinkFirebase } from '@/utils/firebase-auth';
+import { supabase } from '@/utils/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useRouter } from 'expo-router';
@@ -162,7 +161,7 @@ export default function SignupScreen() {
     setIsLoading(true);
 
     try {
-      const { data, error } = await signInWithMagicLink(email);
+      const { data, error } = await sendSignInLinkFirebase(email);
 
       if (error) {
         const errorMessage = error.message?.toLowerCase() || '';
@@ -198,7 +197,7 @@ export default function SignupScreen() {
   const handleGoogleSignup = async () => {
     setIsLoading(true);
     try {
-      const { data, error } = await signInWithGoogle();
+      const { data, error } = await signInWithGoogleFirebase();
 
       if (error || !data?.session) {
         setIsLoading(false);
@@ -216,7 +215,7 @@ export default function SignupScreen() {
   const handleAppleSignup = async () => {
     setIsLoading(true);
     try {
-      const { data, error } = await signInWithApple();
+      const { data, error } = await signInWithAppleFirebase();
       if (error || !data?.session) return;
 
       router.replace('/auth/callback');

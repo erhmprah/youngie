@@ -12,7 +12,20 @@
           "package_name": "com.erhmprah.youngie"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "274460413616-h32niiq03on3jfvdh5li17b8gvl77cpi.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.erhmprah.youngie",
+            "certificate_hash": "5e8f16062ea3cd2c4a0d547876baa6f38cabf625"
+          }
+        },
+        {
+          "client_id": "274460413616-kbkoi007pd6op5cqgv8q65fj6f6gh2g0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyA7WA1ETnPQciNwcGNI60a3Jr2Iab5P0Uc"
@@ -20,7 +33,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "274460413616-cqu0cvkqhajj72hleui5l2raovj59ssd.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "274460413616-0o12rp36h40h1mdbfa1ig5dtuaq5dm2v.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.erhmprah.youngie"
+              }
+            }
+          ]
         }
       }
     }

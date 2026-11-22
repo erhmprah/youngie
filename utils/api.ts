@@ -560,6 +560,11 @@ export const authAPI = {
     api.post('/auth/login', data),
   supabaseLogin: (accessToken: string, deviceName?: string, clientLocation?: string) =>
     api.post('/auth/supabase-login', { accessToken, deviceName, clientLocation }),
+  // Firebase Auth: exchange a Firebase ID token for the backend MongoDB JWT
+  firebaseLogin: (idToken: string, deviceName?: string, clientLocation?: string) =>
+    api.post('/auth/firebase-login', { idToken, deviceName, clientLocation }),
+  firebaseCompleteProfile: (data: { firebaseUid: string; email: string; username: string; birthYear: number; gender: string; location?: string }) =>
+    api.post('/auth/firebase-complete-profile', data),
   getCurrentUser: () => api.get('/auth/me'),
   checkUsername: (username: string) => api.get(`/auth/check-username/${username}`),
   checkEmail: (email: string) => api.get(`/auth/check-email/${email}`),

@@ -4,7 +4,7 @@ import { supabase } from './supabase';
 import { toUserError } from './error-messages';
 
 GoogleSignin.configure({
-  webClientId: '274460413616-cqu0cvkqhajj72hleui5l2raovj59ssd.apps.googleusercontent.com',
+  webClientId: '274460413616-kbkoi007pd6op5cqgv8q65fj6f6gh2g0.apps.googleusercontent.com',
   iosClientId: '274460413616-7qlmlc0nu5r2a3ba8ksupq36qdeo9ne2.apps.googleusercontent.com',
   offlineAccess: true,
 });
