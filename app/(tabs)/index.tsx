@@ -109,11 +109,11 @@ interface CommunityFeedPost {
 
 function getCommunityMediaAspectRatio(width: number, height: number) {
     if (!width || !height) return 1;
-    return width / height;
+    return Math.min(Math.max(width / height, 0.5), 2);
 }
 
 function getCommunityFeedVideoAspectRatio(width: number, height: number) {
-    return getCommunityMediaAspectRatio(width, height) / 0.7;
+    return Math.min(Math.max(getCommunityMediaAspectRatio(width, height) / 0.7, 0.5), 2);
 }
 
 function CommunityFeedImage({ imagePath }: { imagePath: string | undefined }) {
@@ -130,7 +130,7 @@ function CommunityFeedImage({ imagePath }: { imagePath: string | undefined }) {
         <View style={[styles.communityPostImageFrame, { aspectRatio }]}>
             <OptimizedStorageImage
                 imagePath={imagePath}
-                transform={{ width: 800, quality: 75 }}
+                transform={{ width: 640, quality: 70 }}
                 style={styles.communityPostImage}
                 contentFit="cover"
                 cachePolicy="memory-disk"
@@ -140,7 +140,7 @@ function CommunityFeedImage({ imagePath }: { imagePath: string | undefined }) {
     );
 }
 
-function CommunityFeedVideo({ uri, shouldPlay, videoWidth, videoHeight }: { uri: string | undefined; shouldPlay: boolean; videoWidth?: number; videoHeight?: number }) {
+function CommunityFeedVideoPlayer({ uri, shouldPlay, videoWidth, videoHeight }: { uri: string | undefined; shouldPlay: boolean; videoWidth?: number; videoHeight?: number }) {
     const player = useVideoPlayer(getVideoSource(uri), (videoPlayer) => {
         videoPlayer.loop = true;
         videoPlayer.muted = true;
@@ -195,6 +195,51 @@ function CommunityFeedVideo({ uri, shouldPlay, videoWidth, videoHeight }: { uri:
     );
 }
 
+function CommunityFeedVideo({
+    uri,
+    shouldPlay,
+    videoWidth,
+    videoHeight,
+    onRequestPlayback,
+}: {
+    uri: string | undefined;
+    shouldPlay: boolean;
+    videoWidth?: number;
+    videoHeight?: number;
+    onRequestPlayback: () => void;
+}) {
+    if (!uri) return null;
+    if (shouldPlay) {
+        return <CommunityFeedVideoPlayer uri={uri} shouldPlay videoWidth={videoWidth} videoHeight={videoHeight} />;
+    }
+
+    return (
+        <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={(event) => {
+                event.stopPropagation();
+                onRequestPlayback();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Play video"
+        >
+            <View
+                style={[
+                    styles.communityPostImageFrame,
+                    {
+                        aspectRatio: videoWidth && videoHeight
+                            ? getCommunityFeedVideoAspectRatio(videoWidth, videoHeight)
+                            : 1,
+                    },
+                    styles.videoTapToPlay,
+                ]}
+            >
+                <Ionicons name="play-circle" size={64} color="white" />
+            </View>
+        </TouchableOpacity>
+    );
+}
+
 export default function FeedScreen() {
     const { user, isSignedIn, logout, isLoading: authLoading } = useAuth();
     const router = useRouter();
@@ -226,6 +271,7 @@ export default function FeedScreen() {
     const { isIncognito, toggleIncognito, setIncognito } = useIncognito();
     const [playingPostId, setPlayingPostId] = useState<string | null>(null);
     const [mediaReadyFeedItemKeys, setMediaReadyFeedItemKeys] = useState<Set<string>>(() => new Set());
+    const requestedFeedVideoIdRef = useRef<string | null>(null);
     
     const flatListRef = useRef<FlatList>(null);
     const feedItemsRef = useRef<any[]>([]);
@@ -586,6 +632,7 @@ export default function FeedScreen() {
     useFocusEffect(
         useCallback(() => {
             return () => {
+                requestedFeedVideoIdRef.current = null;
                 setPlayingPostId(null);
             };
         }, [])
@@ -709,23 +756,10 @@ const handleStoryPress = (userId: string) => {
 
     const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken[] }) => {
         const mediaReadyKeys = new Set<string>();
-        const visibleVideoItem = viewableItems.find(({ item }) =>
-            item?.kind === 'community'
-                ? !!item.data.video
-                : item?.kind === 'post' && !!item.data.video
-        )?.item;
 
-        viewableItems.forEach(({ item, index }) => {
+        viewableItems.forEach(({ item }) => {
             if ((item?.kind !== 'community' && item?.kind !== 'post') || !item.data?._id) return;
             mediaReadyKeys.add(`${item.kind}:${item.data._id}`);
-
-            if (index === null) return;
-            const nextMediaItem = feedItemsRef.current
-                .slice(index + 1)
-                .find(next => next.kind === 'community' || next.kind === 'post');
-            if (nextMediaItem?.data?._id) {
-                mediaReadyKeys.add(`${nextMediaItem.kind}:${nextMediaItem.data._id}`);
-            }
         });
 
         setMediaReadyFeedItemKeys(previous => (
@@ -735,12 +769,19 @@ const handleStoryPress = (userId: string) => {
                 : mediaReadyKeys
         ));
 
-        if (!visibleVideoItem) {
-            setPlayingPostId(null);
-        } else {
-            const prefix = visibleVideoItem.kind === 'community' ? 'community' : 'post';
-            setPlayingPostId(`${prefix}:${visibleVideoItem.data._id}`);
-        }
+        const requestedVideoVisible = viewableItems.some(({ item }) => {
+            if (item?.kind !== 'community' && item?.kind !== 'post') return false;
+            const hasVideo = Boolean(item.data?.video) ||
+                item.data?.media?.some((media: { type?: string }) => media?.type === 'video');
+            if (!hasVideo) return false;
+            return `${item.kind}:${item.data._id}` === requestedFeedVideoIdRef.current;
+        });
+        setPlayingPostId(requestedVideoVisible ? requestedFeedVideoIdRef.current : null);
+    }, []);
+
+    const requestFeedVideoPlayback = useCallback((feedVideoId: string) => {
+        requestedFeedVideoIdRef.current = feedVideoId;
+        setPlayingPostId(feedVideoId);
     }, []);
 
     const renderHeader = () => {
@@ -1033,6 +1074,7 @@ const handleStoryPress = (userId: string) => {
                                 shouldPlay={playingPostId === `community:${item._id}`}
                                 videoWidth={item.videoWidth}
                                 videoHeight={item.videoHeight}
+                                onRequestPlayback={() => requestFeedVideoPlayback(`community:${item._id}`)}
                             />
                         ) : (
                             <View
@@ -1204,6 +1246,7 @@ const handleStoryPress = (userId: string) => {
                 onComment={(post) => { setSelectedPostForComments(post); setShowCommentModal(true); }}
                 shouldPlay={playingPostId === `post:${item.data._id}`}
                 shouldLoadMedia={mediaReadyFeedItemKeys.has(`post:${item.data._id}`)}
+                onRequestVideoPlayback={() => requestFeedVideoPlayback(`post:${item.data._id}`)}
             />
         );
     };
@@ -1513,6 +1556,11 @@ const styles = StyleSheet.create({
         width: '100%',
         marginBottom: spacing.sm,
         overflow: 'hidden',
+    },
+    videoTapToPlay: {
+        backgroundColor: 'rgba(0,0,0,0.12)',
+        justifyContent: 'center',
+        alignItems: 'center',
     },
     communityPostImage: {
         width: '100%',

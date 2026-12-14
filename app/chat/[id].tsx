@@ -1233,7 +1233,13 @@ export default function ChatScreen() {
         {!isMyMessage && (
           <View style={[styles.avatarContainer, { backgroundColor: surfaceColor }]}>
             {!showAnonymous && displayPhoto ? (
-              <Image source={{ uri: getImageUrl(displayPhoto) }} style={styles.avatar} />
+              <OptimizedStorageImage
+                imagePath={displayPhoto}
+                transform={{ width: 96, height: 96, quality: 65, resize: 'cover' }}
+                style={styles.avatar}
+                cachePolicy="memory-disk"
+                contentFit="cover"
+              />
             ) : (
               <IconSymbol name="person.fill" size={18} color={lightTextColor} />
             )}
@@ -1384,7 +1390,15 @@ export default function ChatScreen() {
               <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
                   <IconSymbol name="chevron.left" size={28} color={textColor} />
               </TouchableOpacity>
-              {chatImage && <Image source={{ uri: getImageUrl(chatImage) }} style={styles.headerAvatar} />}
+              {chatImage && (
+                <OptimizedStorageImage
+                  imagePath={chatImage}
+                  transform={{ width: 96, height: 96, quality: 65, resize: 'cover' }}
+                  style={styles.headerAvatar}
+                  cachePolicy="memory-disk"
+                  contentFit="cover"
+                />
+              )}
               <View style={styles.headerTitleContainer}>
                   <ThemedText type="title" style={styles.headerTitle} numberOfLines={1}>{chatName}</ThemedText>
                   {isDirectChat && (

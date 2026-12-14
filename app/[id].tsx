@@ -150,7 +150,7 @@ export default function CommunityScreen() {
         {/* Header Image */}
         <View style={styles.imageContainer}>
           {community.image ? (
-            <OptimizedStorageImage imagePath={community.image} transform={{ width: 1280, quality: 75 }} style={styles.coverImage} cachePolicy="memory-disk" contentFit="cover" />
+            <OptimizedStorageImage imagePath={community.image} transform={{ width: 640, quality: 70 }} style={styles.coverImage} cachePolicy="memory-disk" contentFit="cover" />
           ) : (
             <View style={[styles.placeholderImage, { backgroundColor: surfaceColor }]}>
               <IconSymbol name="person.3.fill" size={64} color={lightTextColor} />

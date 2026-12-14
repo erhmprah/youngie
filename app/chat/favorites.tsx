@@ -22,14 +22,19 @@ export default function FavoritesScreen() {
     const [hasMore, setHasMore] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
     const [playingPostId, setPlayingPostId] = useState<string | null>(null);
+    const [visiblePostIds, setVisiblePostIds] = useState<Set<string>>(() => new Set());
     const viewabilityConfig = useRef({
         itemVisiblePercentThreshold: 50,
     }).current;
 
     const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken[] }) => {
-        if (viewableItems.length > 0) {
-            setPlayingPostId(viewableItems[0].item._id);
-        }
+        const visibleIds = new Set(
+            viewableItems
+                .map(({ item }) => item?._id)
+                .filter((postId): postId is string => typeof postId === 'string')
+        );
+        setVisiblePostIds(visibleIds);
+        setPlayingPostId(current => current && visibleIds.has(current) ? current : null);
     }, []);
     const primaryColor = useThemeColor('primary');
     const textColor = useThemeColor('text');
@@ -135,6 +140,8 @@ export default function FavoritesScreen() {
                                 onComment={() => {}}
                                 onFavorite={() => handleUnfavorite(item._id, item.type)}
                                 shouldPlay={item._id === playingPostId}
+                                shouldLoadMedia={visiblePostIds.has(item._id)}
+                                onRequestVideoPlayback={() => setPlayingPostId(item._id)}
                             />
                         )}
                         contentContainerStyle={styles.listContent}

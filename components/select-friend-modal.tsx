@@ -1,15 +1,16 @@
 // components/select-friend-modal.tsx
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Modal, StyleSheet, View, TouchableOpacity, SectionList, ActivityIndicator, Image, TextInput, Switch } from 'react-native';
+import { Modal, StyleSheet, View, TouchableOpacity, SectionList, ActivityIndicator, TextInput, Switch } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedView } from '@/components/themed-view';
 import { ThemedText } from '@/components/themed-text';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import { spacing, borderRadius, typography } from '@/constants/design-tokens';
 import { IconSymbol } from '@/components/ui/icon-symbol';
-import { userAPI, getImageUrl } from '@/utils/api';
+import { userAPI } from '@/utils/api';
 import { useAuth } from '@/contexts/AuthContext';
+import { OptimizedStorageImage } from '@/components/optimized-storage-image';
 
 interface Friend {
     _id: string;
@@ -185,7 +186,6 @@ export function SelectFriendModal({ visible, onClose, onSelectFriend, onCreateGr
     };
 
     const renderFriendItem = ({ item, section }: { item: Friend; section: any }) => {
-        const avatarSource = item.profilePhoto ? { uri: getImageUrl(item.profilePhoto) } : undefined;
         const isSelected = selectedFriends.includes(item._id);
 
         const renderActionButtons = () => {
@@ -241,8 +241,14 @@ export function SelectFriendModal({ visible, onClose, onSelectFriend, onCreateGr
                 disabled={section.type !== 'friends'}
             >
                 <View style={[styles.avatarCircle, { backgroundColor: surfaceColor }]}>
-                    {avatarSource ? (
-                        <Image source={avatarSource} style={styles.friendAvatar} />
+                    {item.profilePhoto ? (
+                        <OptimizedStorageImage
+                            imagePath={item.profilePhoto}
+                            transform={{ width: 96, height: 96, quality: 65, resize: 'cover' }}
+                            style={styles.friendAvatar}
+                            cachePolicy="memory-disk"
+                            contentFit="cover"
+                        />
                     ) : (
                         <IconSymbol name="person.fill" size={24} color={lightTextColor} />
                     )}

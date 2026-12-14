@@ -4,14 +4,13 @@ import { ThemedText } from '@/components/themed-text';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { BrandIcon } from '@/components/ui/brand-icon';
 import { borderRadius, sizes, spacing, typography } from '@/constants/design-tokens';
-import { useAuth } from '@/contexts/AuthContext';
-import { useThemeColor } from '@/hooks/use-theme-color';
 import { CustomAlert } from '@/utils/alert';
 import { showFriendlySocketError } from '@/utils/socket-error';
 import { authAPI } from '@/utils/api';
 import { getClientLocation, getDeviceName } from '@/utils/deviceInfo';
-import { signInWithAppleFirebase, signInWithGoogleFirebase, sendSignInLinkFirebase } from '@/utils/firebase-auth';
-import { supabase } from '@/utils/supabase';
+import { signInWithApple } from '@/utils/apple-signin';
+import { signInWithGoogle } from '@/utils/google-signin';
+import { signInWithMagicLink, supabase } from '@/utils/supabase';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
@@ -34,8 +33,6 @@ export default function LoginScreen() {
     ? Math.max(260, Math.min(320, windowHeight * 0.4)) + 48
     : Math.min(470, Math.max(420, windowHeight * 0.5)) + 48;
   const heroCopyBottom = isCompact ? 76 : 112;
-  const { updateUser } = useAuth();
-
   useEffect(() => {
     let isMounted = true;
 
@@ -99,7 +96,7 @@ export default function LoginScreen() {
                 router.replace('/complete-profile');
                 return;
               }
-            } catch (apiError) {
+            } catch {
               console.log('API check failed, staying on login page');
               return;
             }
@@ -117,112 +114,41 @@ export default function LoginScreen() {
     return () => clearTimeout(timer);
   }, [router]);
 
-  const primaryColor = '#FF009D';
-  const lightTextColor = '#AFA3B8';
-  const white = '#FFFFFF';
   const backgroundColor = '#120018';
-  const surfaceColor = '#1D0624';
-  const borderColor = '#49334F';
   const textMutedColor = '#AFA3B8';
-  const textSecondaryColor = '#CFC3D2';
-  const glassBorderColor = '#FFFFFF26';
   const gradientStartColor = '#FF009D';
-  const gradientMidColor = '#FF009D';
-  const gradientEndColor = '#FF009D';
-
-  const handleLogin = async () => {
-    if (!email) {
-      CustomAlert.error('Error', 'Please enter your email address');
-      return;
-    }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      CustomAlert.error('Error', 'Please enter a valid email address');
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      const { data, error } = await sendSignInLinkFirebase(email);
-
-      if (error) {
-        const errorMessage = error.message?.toLowerCase() || '';
-
-        if (errorMessage.includes('email') || errorMessage.includes('not found') || errorMessage.includes('invalid email')) {
-          CustomAlert.show({
-            type: 'error',
-            title: 'Login Failed',
-            message: 'No account found with this email. Please sign up first.',
-            buttons: [
-              { text: 'Sign Up', onPress: () => router.push('/signup') },
-              { text: 'OK', style: 'cancel' },
-            ],
-          });
-          setIsLoading(false);
-          return;
-        }
-
-        throw error;
-      }
-
-      setIsLoading(false);
-      setMagicLinkSent(true);
-    } catch (error: any) {
-      setIsLoading(false);
-
-      const isNetworkError = error?.isNetworkError === true;
-      if (isNetworkError) {
-        showFriendlySocketError(error, 'general');
-        return;
-      }
-
-      const errorName = error?.name || '';
-
-      if (errorName === 'AuthApiError' || (error as any)?.constructor?.name === 'AuthApiError') {
-        CustomAlert.error('Login Failed', 'Unable to send magic link. Please try again later.');
-        return;
-      }
-
-      console.log('Login issue, handling gracefully');
-      CustomAlert.error('Login Failed', 'Something went wrong. Please try again later.');
-    }
-  };
 
   const handleMagicLinkLogin = async () => {
-    if (!email) {
-      setShowEmailForm(true);
+    const normalizedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      CustomAlert.error('Invalid Email', 'Please enter a valid email address.');
       return;
     }
 
     setIsLoading(true);
     try {
-      const { data, error } = await sendSignInLinkFirebase(email);
-
+      const { error } = await signInWithMagicLink(normalizedEmail);
       if (error) {
-        setIsLoading(false);
-        CustomAlert.error('Error', 'Failed to resend magic link. Please try again.');
+        if ((error as any).isNetworkError) {
+          showFriendlySocketError(error, 'general');
+        } else {
+          CustomAlert.error('Sign-In Failed', error.message);
+        }
         return;
       }
 
-      setIsLoading(false);
       setMagicLinkSent(true);
       CustomAlert.show({
         type: 'success',
         title: 'Link Sent',
-        message: "We've resent the magic link to your email.",
+        message: 'Check your email for a secure sign-in link.',
         buttons: [{ text: 'OK' }],
       });
     } catch (error: any) {
+      console.error('Supabase magic-link sign-in failed:', error);
+      CustomAlert.error('Sign-In Failed', 'Unable to send a sign-in link. Please try again.');
+    } finally {
       setIsLoading(false);
-
-      const isNetworkError = error?.isNetworkError === true;
-      if (isNetworkError) {
-        showFriendlySocketError(error, 'general');
-        return;
-      }
-
-      CustomAlert.error('Error', 'Failed to resend magic link. Please try again.');
     }
   };
 
@@ -230,7 +156,7 @@ export default function LoginScreen() {
     setIsLoading(true);
 
     try {
-      const { data, error } = await signInWithGoogleFirebase();
+      const { data, error } = await signInWithGoogle();
 
       if (error || !data?.session) {
         setIsLoading(false);
@@ -248,7 +174,7 @@ export default function LoginScreen() {
   const handleAppleLogin = async () => {
     setIsLoading(true);
     try {
-      const { data, error } = await signInWithAppleFirebase();
+      const { data, error } = await signInWithApple();
       if (error || !data?.session) return;
 
       router.replace('/auth/callback');
@@ -343,40 +269,33 @@ export default function LoginScreen() {
             >
               {magicLinkSent ? (
                 <View style={styles.magicLinkContainer}>
-                  <View style={[styles.magicLinkIconBg, { backgroundColor: primaryColor + '22' }]}>
-                    <IconSymbol name="mail.fill" size={sizes.iconLarge} color={primaryColor} />
-                  </View>
-
+                  <IconSymbol name="mail.fill" size={sizes.iconLarge} color={gradientStartColor} />
                   <ThemedText style={styles.successTitle}>Check Your Email</ThemedText>
-
                   <ThemedText style={styles.successText}>
-                    We{'\''}ve sent a magic link to{'\n'}
+                    We sent a sign-in link to{'\n'}
                     <ThemedText style={styles.emailBold}>{email}</ThemedText>
                   </ThemedText>
-
-                  <ThemedText style={styles.successHint}>
-                    Click the link in the email to sign in.
-                  </ThemedText>
-
-                  <TouchableOpacity
-                    style={[styles.primaryButton, { backgroundColor: primaryColor }]}
-                    onPress={() => {
-                      setMagicLinkSent(false);
-                      setEmail('');
-                      setShowEmailForm(true);
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <ThemedText style={styles.primaryButtonText}>Use Different Email</ThemedText>
-                  </TouchableOpacity>
-
                   <TouchableOpacity
                     style={styles.textButton}
                     onPress={handleMagicLinkLogin}
                     disabled={isLoading}
                   >
-                    <ThemedText style={[styles.textButtonText, { color: primaryColor }]}>
-                      Resend Link
+                    {isLoading ? (
+                      <ActivityIndicator color={gradientStartColor} />
+                    ) : (
+                      <ThemedText style={[styles.textButtonText, { color: gradientStartColor }]}>Resend Link</ThemedText>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setMagicLinkSent(false);
+                      setShowEmailForm(true);
+                    }}
+                  >
+                    <ThemedText
+                      style={[styles.textButtonText, { color: textMutedColor }]}
+                    >
+                      Use a different email
                     </ThemedText>
                   </TouchableOpacity>
                 </View>
@@ -387,29 +306,13 @@ export default function LoginScreen() {
                     style={styles.backButton}
                     hitSlop={10}
                   >
-                    <ThemedText style={[styles.backButtonText, { color: primaryColor }]}>
-                      ‹ Back
-                    </ThemedText>
+                    <ThemedText style={[styles.backButtonText, { color: gradientStartColor }]}>‹ Back</ThemedText>
                   </TouchableOpacity>
-
-                  <View>
-                    <ThemedText style={styles.emailTitle}>Sign in with Email</ThemedText>
-                    <ThemedText style={styles.emailSubtitle}>
-                      We{'\''}ll send you a secure magic link.
-                    </ThemedText>
-                  </View>
-
+                  <ThemedText style={styles.emailTitle}>Sign in with Email</ThemedText>
                   <View style={styles.inputGroup}>
                     <ThemedText style={styles.inputLabel}>Email address</ThemedText>
                     <TextInput
-                      style={[
-                        styles.input,
-                        {
-                          backgroundColor: '#FFFFFF12',
-                          color: white,
-                          borderColor: '#FFFFFF26',
-                        },
-                      ]}
+                      style={[styles.input, { backgroundColor: '#FFFFFF12', color: '#FFFFFF', borderColor: '#FFFFFF26' }]}
                       placeholder="your@email.com"
                       placeholderTextColor="#AFA3B8"
                       value={email}
@@ -421,37 +324,34 @@ export default function LoginScreen() {
                       autoComplete="email"
                     />
                   </View>
-
                   <TouchableOpacity
-                    style={[styles.primaryButton, { backgroundColor: primaryColor }]}
-                    onPress={handleLogin}
+                    style={[styles.primaryButton, { backgroundColor: gradientStartColor }]}
+                    onPress={handleMagicLinkLogin}
                     disabled={isLoading}
                     activeOpacity={0.85}
                   >
                     {isLoading ? (
-                      <ActivityIndicator color={white} size="small" />
+                      <ActivityIndicator color="#FFFFFF" />
                     ) : (
-                      <ThemedText style={styles.primaryButtonText}>
-                        Send Magic Link
-                      </ThemedText>
+                      <ThemedText style={styles.primaryButtonText}>Send Sign-In Link</ThemedText>
                     )}
                   </TouchableOpacity>
                 </View>
               ) : (
                 <View style={styles.authContent}>
-                  <TouchableOpacity
-                    style={styles.googleButton}
-                    onPress={handleGoogleLogin}
-                    disabled={isLoading}
-                    activeOpacity={0.82}
-                  >
-                    <View style={styles.googleIcon}>
-                      <BrandIcon name="google" size={22} />
-                    </View>
-                    <ThemedText style={styles.googleButtonText}>
-                      Continue with Google
-                    </ThemedText>
-                  </TouchableOpacity>
+                  {Platform.OS === 'android' && (
+                    <TouchableOpacity
+                      style={styles.googleButton}
+                      onPress={handleGoogleLogin}
+                      disabled={isLoading}
+                      activeOpacity={0.82}
+                    >
+                      <View style={styles.googleIcon}>
+                        <BrandIcon name="google" size={22} />
+                      </View>
+                      <ThemedText style={styles.googleButtonText}>Continue with Google</ThemedText>
+                    </TouchableOpacity>
+                  )}
 
                   {Platform.OS === 'ios' && appleAuthAvailable && (
                     <AppleAuthentication.AppleAuthenticationButton
@@ -468,7 +368,6 @@ export default function LoginScreen() {
                     <ThemedText style={styles.dividerText}>or</ThemedText>
                     <View style={styles.dividerLine} />
                   </View>
-
                   <TouchableOpacity
                     style={styles.emailButton}
                     onPress={() => setShowEmailForm(true)}
@@ -476,9 +375,7 @@ export default function LoginScreen() {
                     activeOpacity={0.82}
                   >
                     <IconSymbol name="mail.fill" size={sizes.iconMedium} color="#FFFFFF" />
-                    <ThemedText style={styles.emailButtonText}>
-                      Sign in with Email
-                    </ThemedText>
+                    <ThemedText style={styles.emailButtonText}>Continue with Email</ThemedText>
                   </TouchableOpacity>
                 </View>
               )}
@@ -677,49 +574,23 @@ const styles = StyleSheet.create({
   },
   magicLinkContainer: {
     alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-  },
-  magicLinkIconBg: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.md,
+    gap: 12,
+    paddingVertical: 8,
   },
   successTitle: {
+    color: '#FFFFFF',
     fontSize: typography.sizes.heading2,
     fontFamily: typography.families.bold,
-    fontWeight: typography.weights.bold,
-    marginBottom: spacing.md,
   },
   successText: {
-    fontSize: typography.sizes.body1,
-    fontFamily: typography.families.regular,
+    color: '#CFC3D2',
     textAlign: 'center',
+    fontSize: typography.sizes.body1,
     lineHeight: typography.sizes.body1 * 1.4,
-    marginBottom: spacing.sm,
   },
   emailBold: {
-    fontWeight: typography.weights.bold,
-  },
-  successHint: {
-    fontSize: typography.sizes.caption,
-    fontFamily: typography.families.regular,
-    marginBottom: spacing.xl,
-  },
-  primaryButton: {
-    width: '100%',
-    height: sizes.buttonHeight,
-    borderRadius: borderRadius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.md,
-  },
-  primaryButtonText: {
-    fontSize: typography.sizes.title,
-    fontFamily: typography.families.semibold,
-    fontWeight: typography.weights.semibold,
+    color: '#FFFFFF',
+    fontFamily: typography.families.bold,
   },
   textButton: {
     alignItems: 'center',
@@ -730,35 +601,27 @@ const styles = StyleSheet.create({
     fontFamily: typography.families.semibold,
   },
   emailForm: {
-    flex: 1,
-    paddingHorizontal: spacing.lg,
+    gap: 18,
   },
   backButton: {
     alignSelf: 'flex-start',
-    marginBottom: spacing.lg,
   },
   backButtonText: {
     fontSize: typography.sizes.body1,
     fontFamily: typography.families.semibold,
   },
   emailTitle: {
+    color: '#FFFFFF',
     fontSize: typography.sizes.heading2,
     fontFamily: typography.families.bold,
-    fontWeight: typography.weights.bold,
-    marginBottom: spacing.xs,
-  },
-  emailSubtitle: {
-    fontSize: typography.sizes.body2,
-    fontFamily: typography.families.regular,
-    marginBottom: spacing.xl,
   },
   inputGroup: {
-    marginBottom: spacing.xl,
+    gap: 8,
   },
   inputLabel: {
+    color: '#FFFFFF',
     fontSize: typography.sizes.caption,
-    fontFamily: typography.families.medium,
-    marginBottom: spacing.xs,
+    fontFamily: typography.families.semibold,
   },
   input: {
     width: '100%',
@@ -768,6 +631,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     fontSize: typography.sizes.body1,
     fontFamily: typography.families.regular,
+  },
+  primaryButton: {
+    width: '100%',
+    height: sizes.buttonHeight,
+    borderRadius: borderRadius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: typography.sizes.title,
+    fontFamily: typography.families.semibold,
   },
   googleButton: {
     height: 56,
@@ -798,7 +673,6 @@ const styles = StyleSheet.create({
   divider: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 2,
   },
   dividerLine: {
     flex: 1,
@@ -808,7 +682,7 @@ const styles = StyleSheet.create({
   dividerText: {
     color: '#9C8FA2',
     paddingHorizontal: 14,
-    fontSize: 16,
+    fontSize: 15,
     fontFamily: typography.families.bold,
   },
   emailButton: {

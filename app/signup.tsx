@@ -4,13 +4,12 @@ import { ThemedText } from '@/components/themed-text';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { BrandIcon } from '@/components/ui/brand-icon';
 import { sizes, typography } from '@/constants/design-tokens';
-import { useAuth } from '@/contexts/AuthContext';
-import { useThemeColor } from '@/hooks/use-theme-color';
 import { CustomAlert } from '@/utils/alert';
 import { authAPI } from '@/utils/api';
 import { getClientLocation, getDeviceName } from '@/utils/deviceInfo';
-import { signInWithAppleFirebase, signInWithGoogleFirebase, sendSignInLinkFirebase } from '@/utils/firebase-auth';
-import { supabase } from '@/utils/supabase';
+import { signInWithApple } from '@/utils/apple-signin';
+import { signInWithGoogle } from '@/utils/google-signin';
+import { signUpWithMagicLink, supabase } from '@/utils/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useRouter } from 'expo-router';
@@ -22,13 +21,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 export default function SignupScreen() {
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const [magicLinkSent, setMagicLinkSent] = useState(false);
   const [showEmailForm, setShowEmailForm] = useState(false);
-  const [acceptTerms, setAcceptTerms] = useState(false);
   const [appleAuthAvailable, setAppleAuthAvailable] = useState(false);
 
   const router = useRouter();
-  const { updateUser } = useAuth();
   const { height: windowHeight } = useWindowDimensions();
   const isCompact = windowHeight < 800;
   const heroHeight = isCompact
@@ -99,7 +97,7 @@ export default function SignupScreen() {
                 router.replace('/complete-profile');
                 return;
               }
-            } catch (apiError) {
+            } catch {
               console.log('API check failed, checking local state');
             }
           }
@@ -131,73 +129,58 @@ export default function SignupScreen() {
     return () => clearTimeout(timer);
   }, [router]);
 
-  const primaryColor = '#FF009D';
   const white = '#FFFFFF';
   const backgroundColor = '#120018';
-  const surfaceColor = '#1D0624';
   const borderColor = '#49334F';
   const textMutedColor = '#AFA3B8';
   const textSecondaryColor = '#CFC3D2';
   const glassBorderColor = '#FFFFFF26';
   const gradientStartColor = '#FF009D';
 
-  const handleSignup = async () => {
-    if (!email) {
-      CustomAlert.error('Error', 'Please enter your email address');
+  const handleMagicLinkSignup = async () => {
+    if (!acceptTerms) {
+      CustomAlert.error('Terms Required', 'Please accept the Terms of Service and Privacy Policy to continue.');
       return;
     }
 
+    const normalizedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      CustomAlert.error('Invalid Email', 'Please enter a valid email address.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const { error } = await signUpWithMagicLink(normalizedEmail);
+      if (error) {
+        CustomAlert.error('Sign-Up Failed', error.message);
+        return;
+      }
+
+      setMagicLinkSent(true);
+      CustomAlert.show({
+        type: 'success',
+        title: 'Link Sent',
+        message: 'Check your email for a secure link to finish creating your account.',
+        buttons: [{ text: 'OK' }],
+      });
+    } catch (error: any) {
+      console.error('Supabase magic-link sign-up failed:', error);
+      CustomAlert.error('Sign-Up Failed', 'Unable to send a sign-up link. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleGoogleSignup = async () => {
     if (!acceptTerms) {
       CustomAlert.error('Terms Required', 'Please accept the Terms of Service and Privacy Policy to continue');
       return;
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      CustomAlert.error('Error', 'Please enter a valid email address');
-      return;
-    }
-
-    setIsLoading(true);
-
-    try {
-      const { data, error } = await sendSignInLinkFirebase(email);
-
-      if (error) {
-        const errorMessage = error.message?.toLowerCase() || '';
-
-        if (errorMessage.includes('email')) {
-          CustomAlert.error(
-            'Email Error',
-            'Unable to send magic link. Please check the email address and try again.'
-          );
-          setIsLoading(false);
-          return;
-        }
-        throw error;
-      }
-
-      setIsLoading(false);
-      setMagicLinkSent(true);
-    } catch (error: any) {
-      setIsLoading(false);
-
-      const errorName = error?.name || '';
-
-      if (errorName === 'AuthApiError' || (error as any)?.constructor?.name === 'AuthApiError') {
-        CustomAlert.error('Signup Failed', 'Unable to send magic link. Please try again later.');
-        return;
-      }
-
-      console.log('Signup issue, handling gracefully');
-      CustomAlert.error('Signup Failed', 'Something went wrong. Please try again later.');
-    }
-  };
-
-  const handleGoogleSignup = async () => {
     setIsLoading(true);
     try {
-      const { data, error } = await signInWithGoogleFirebase();
+      const { data, error } = await signInWithGoogle();
 
       if (error || !data?.session) {
         setIsLoading(false);
@@ -213,9 +196,14 @@ export default function SignupScreen() {
   };
 
   const handleAppleSignup = async () => {
+    if (!acceptTerms) {
+      CustomAlert.error('Terms Required', 'Please accept the Terms of Service and Privacy Policy to continue');
+      return;
+    }
+
     setIsLoading(true);
     try {
-      const { data, error } = await signInWithAppleFirebase();
+      const { data, error } = await signInWithApple();
       if (error || !data?.session) return;
 
       router.replace('/auth/callback');
@@ -308,183 +296,153 @@ export default function SignupScreen() {
               locations={[0, 0.06, 0.2, 1]}
               style={styles.authPanel}
             >
-              {magicLinkSent ? (
-                <View style={styles.magicLinkContainer}>
-                  <View style={[styles.magicLinkIconBg, { backgroundColor: gradientStartColor + '22' }]}>
-                    <IconSymbol name="mail.fill" size={sizes.iconLarge} color={gradientStartColor} />
-                  </View>
-
-                  <ThemedText style={[styles.successTitle, { color: white }]}>Check Your Email</ThemedText>
-
-                  <ThemedText style={[styles.successText, { color: textSecondaryColor }]}>
-                    We've sent a magic link to{'\n'}
-                    <ThemedText style={[styles.emailBold, { color: white }]}>{email}</ThemedText>
-                  </ThemedText>
-
-                  <ThemedText style={[styles.successHint, { color: textMutedColor }]}>
-                    Click the link in the email to create your account.
-                  </ThemedText>
-
+              <View style={styles.authContent}>
+                <View style={styles.termsContainer}>
                   <TouchableOpacity
-                    style={[styles.primaryButton, { backgroundColor: gradientStartColor }]}
-                    onPress={() => {
-                      setMagicLinkSent(false);
-                      setShowEmailForm(true);
-                      setEmail('');
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <ThemedText style={[styles.primaryButtonText, { color: white }]}>Use Different Email</ThemedText>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.textButton}
-                    onPress={handleSignup}
-                    disabled={isLoading}
-                  >
-                    <ThemedText style={[styles.textButtonText, { color: gradientStartColor }]}>
-                      Resend Link
-                    </ThemedText>
-                  </TouchableOpacity>
-                </View>
-              ) : !showEmailForm ? (
-                <View style={styles.authContent}>
-                  <TouchableOpacity
-                    style={[styles.googleButton, { backgroundColor: gradientStartColor }]}
-                    onPress={handleGoogleSignup}
-                    disabled={isLoading}
-                    activeOpacity={0.82}
-                  >
-                    <View style={[styles.googleIcon, { backgroundColor: white }]}>
-                      <BrandIcon name="google" size={22} />
-                    </View>
-                    <ThemedText style={[styles.googleButtonText, { color: white }]}>Continue with Google</ThemedText>
-                  </TouchableOpacity>
-
-                  {Platform.OS === 'ios' && appleAuthAvailable && (
-                    <AppleAuthentication.AppleAuthenticationButton
-                      buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_UP}
-                      buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
-                      cornerRadius={28}
-                      style={styles.appleButton}
-                      onPress={handleAppleSignup}
-                    />
-                  )}
-
-                  <View style={styles.divider}>
-                    <View style={[styles.dividerLine, { backgroundColor: borderColor }]} />
-                    <ThemedText style={[styles.dividerText, { color: textMutedColor }]}>or</ThemedText>
-                    <View style={[styles.dividerLine, { backgroundColor: borderColor }]} />
-                  </View>
-
-                  <TouchableOpacity
-                    style={[styles.emailButton, { backgroundColor: glassBorderColor + '22', borderColor: glassBorderColor }]}
-                    onPress={() => setShowEmailForm(true)}
-                    disabled={isLoading}
-                    activeOpacity={0.82}
-                  >
-                    <IconSymbol name="mail.fill" size={sizes.iconMedium} color={white} />
-                    <ThemedText style={[styles.emailButtonText, { color: white }]}>
-                      Sign up with Email
-                    </ThemedText>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <View style={styles.emailForm}>
-                  <TouchableOpacity
-                    onPress={() => setShowEmailForm(false)}
-                    style={styles.backButton}
+                    style={styles.checkboxHit}
+                    onPress={() => setAcceptTerms(!acceptTerms)}
                     hitSlop={10}
+                    activeOpacity={0.7}
                   >
-                    <ThemedText style={[styles.backButtonText, { color: gradientStartColor }]}>
-                      ‹ Back
-                    </ThemedText>
-                  </TouchableOpacity>
-
-                  <View>
-                    <ThemedText style={[styles.emailTitle, { color: white }]}>Sign up with Email</ThemedText>
-                    <ThemedText style={[styles.emailSubtitle, { color: textMutedColor }]}>
-                      We'll send you a secure magic link.
-                    </ThemedText>
-                  </View>
-
-                  <View style={styles.inputGroup}>
-                    <ThemedText style={[styles.inputLabel, { color: white }]}>Email address</ThemedText>
-                    <TextInput
+                    <View
                       style={[
-                        styles.input,
+                        styles.checkbox,
                         {
-                          backgroundColor: glassBorderColor + '22',
-                          color: white,
-                          borderColor: glassBorderColor,
+                          backgroundColor: acceptTerms ? gradientStartColor : 'transparent',
+                          borderColor: acceptTerms ? gradientStartColor : borderColor,
                         },
                       ]}
-                      placeholder="your@email.com"
-                      placeholderTextColor={textMutedColor}
-                      value={email}
-                      onChangeText={setEmail}
-                      editable={!isLoading}
-                      keyboardType="email-address"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      autoComplete="email"
-                    />
-                  </View>
-
-                  <View style={styles.termsContainer}>
-                    <TouchableOpacity
-                      style={styles.checkboxHit}
-                      onPress={() => setAcceptTerms(!acceptTerms)}
-                      hitSlop={10}
-                      activeOpacity={0.7}
                     >
-                      <View
-                        style={[
-                          styles.checkbox,
-                          {
-                            backgroundColor: acceptTerms ? gradientStartColor : 'transparent',
-                            borderColor: acceptTerms ? gradientStartColor : borderColor,
-                          },
-                        ]}
-                      >
-                        {acceptTerms && <IconSymbol name="checkmark" size={sizes.checkboxIconSize} color={white} />}
-                      </View>
-                    </TouchableOpacity>
-
-                    <ThemedText style={[styles.termsText, { color: textMutedColor }]}>
-                      I agree to the{' '}
-                      <ThemedText
-                        style={[styles.termsHighlight, { color: gradientStartColor }]}
-                        onPress={() => router.push('/terms')}
-                        suppressHighlighting
-                      >
-                        Terms
-                      </ThemedText>
-                      {' '}and{' '}
-                      <ThemedText
-                        style={[styles.termsHighlight, { color: gradientStartColor }]}
-                        onPress={() => router.push('/privacy')}
-                        suppressHighlighting
-                      >
-                        Privacy Policy
-                      </ThemedText>
-                    </ThemedText>
-                  </View>
-
-                  <TouchableOpacity
-                    style={[styles.primaryButton, { backgroundColor: acceptTerms ? gradientStartColor : gradientStartColor + '50' }]}
-                    onPress={handleSignup}
-                    disabled={isLoading || !acceptTerms}
-                    activeOpacity={0.85}
-                  >
-                    {isLoading ? (
-                      <ActivityIndicator color={white} size="small" />
-                    ) : (
-                      <ThemedText style={[styles.primaryButtonText, { color: white }]}>Send Magic Link</ThemedText>
-                    )}
+                      {acceptTerms && <IconSymbol name="checkmark" size={sizes.checkboxIconSize} color={white} />}
+                    </View>
                   </TouchableOpacity>
+
+                  <ThemedText style={[styles.termsText, { color: textMutedColor }]}>
+                    I agree to the{' '}
+                    <ThemedText
+                      style={[styles.termsHighlight, { color: gradientStartColor }]}
+                      onPress={() => router.push('/terms')}
+                      suppressHighlighting
+                    >
+                      Terms
+                    </ThemedText>
+                    {' '}and{' '}
+                    <ThemedText
+                      style={[styles.termsHighlight, { color: gradientStartColor }]}
+                      onPress={() => router.push('/privacy')}
+                      suppressHighlighting
+                    >
+                      Privacy Policy
+                    </ThemedText>
+                  </ThemedText>
                 </View>
-              )}
+
+                {magicLinkSent ? (
+                  <View style={styles.magicLinkContainer}>
+                    <IconSymbol name="mail.fill" size={sizes.iconLarge} color={gradientStartColor} />
+                    <ThemedText style={[styles.successTitle, { color: white }]}>Check Your Email</ThemedText>
+                    <ThemedText style={[styles.successText, { color: textSecondaryColor }]}>
+                      We sent a sign-up link to{'\n'}
+                      <ThemedText style={[styles.emailBold, { color: white }]}>{email}</ThemedText>
+                    </ThemedText>
+                    <TouchableOpacity onPress={handleMagicLinkSignup} disabled={isLoading}>
+                      {isLoading ? (
+                        <ActivityIndicator color={gradientStartColor} />
+                      ) : (
+                        <ThemedText style={[styles.textButtonText, { color: gradientStartColor }]}>Resend Link</ThemedText>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setMagicLinkSent(false);
+                        setEmail('');
+                        setShowEmailForm(true);
+                      }}
+                    >
+                      <ThemedText style={[styles.textButtonText, { color: textMutedColor }]}>Use a different email</ThemedText>
+                    </TouchableOpacity>
+                  </View>
+                ) : showEmailForm ? (
+                  <View style={styles.emailForm}>
+                    <TouchableOpacity
+                      onPress={() => setShowEmailForm(false)}
+                      style={styles.backButton}
+                      hitSlop={10}
+                    >
+                      <ThemedText style={[styles.backButtonText, { color: gradientStartColor }]}>‹ Back</ThemedText>
+                    </TouchableOpacity>
+                    <ThemedText style={[styles.emailTitle, { color: white }]}>Sign up with Email</ThemedText>
+                    <View style={styles.inputGroup}>
+                      <ThemedText style={[styles.inputLabel, { color: white }]}>Email address</ThemedText>
+                      <TextInput
+                        style={[styles.input, { backgroundColor: glassBorderColor + '22', color: white, borderColor: glassBorderColor }]}
+                        placeholder="your@email.com"
+                        placeholderTextColor={textMutedColor}
+                        value={email}
+                        onChangeText={setEmail}
+                        editable={!isLoading}
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        autoComplete="email"
+                      />
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.primaryButton, { backgroundColor: acceptTerms ? gradientStartColor : `${gradientStartColor}50` }]}
+                      onPress={handleMagicLinkSignup}
+                      disabled={isLoading || !acceptTerms}
+                      activeOpacity={0.85}
+                    >
+                      {isLoading ? (
+                        <ActivityIndicator color={white} />
+                      ) : (
+                        <ThemedText style={[styles.primaryButtonText, { color: white }]}>Send Sign-Up Link</ThemedText>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <>
+                    {Platform.OS === 'android' && (
+                      <TouchableOpacity
+                        style={[styles.googleButton, { backgroundColor: gradientStartColor }]}
+                        onPress={handleGoogleSignup}
+                        disabled={isLoading}
+                        activeOpacity={0.82}
+                      >
+                        <View style={[styles.googleIcon, { backgroundColor: white }]}>
+                          <BrandIcon name="google" size={22} />
+                        </View>
+                        <ThemedText style={[styles.googleButtonText, { color: white }]}>Continue with Google</ThemedText>
+                      </TouchableOpacity>
+                    )}
+
+                    {Platform.OS === 'ios' && appleAuthAvailable && (
+                      <AppleAuthentication.AppleAuthenticationButton
+                        buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_UP}
+                        buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                        cornerRadius={28}
+                        style={styles.appleButton}
+                        onPress={handleAppleSignup}
+                      />
+                    )}
+
+                    <View style={styles.divider}>
+                      <View style={[styles.dividerLine, { backgroundColor: borderColor }]} />
+                      <ThemedText style={[styles.dividerText, { color: textMutedColor }]}>or</ThemedText>
+                      <View style={[styles.dividerLine, { backgroundColor: borderColor }]} />
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.emailButton, { backgroundColor: glassBorderColor + '22', borderColor: glassBorderColor }]}
+                      onPress={() => setShowEmailForm(true)}
+                      disabled={isLoading}
+                      activeOpacity={0.82}
+                    >
+                      <IconSymbol name="mail.fill" size={sizes.iconMedium} color={white} />
+                      <ThemedText style={[styles.emailButtonText, { color: white }]}>Sign up with Email</ThemedText>
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
 
               <View style={styles.footer}>
                 <View style={styles.switchRow}>
@@ -535,38 +493,34 @@ const styles = StyleSheet.create({
   heroSubtitle: { color: '#E2D4E4', fontSize: 15, lineHeight: 23, letterSpacing: 0.1, maxWidth: 300, textShadowColor: '#00000066', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 10 },
   authPanel: { flexGrow: 0, paddingHorizontal: 28, paddingTop: 14, paddingBottom: 18 },
   authContent: { gap: 12 },
+  magicLinkContainer: { alignItems: 'center', gap: 12, paddingVertical: 8 },
+  successTitle: { fontFamily: typography.families.bold, fontSize: 25, letterSpacing: -0.5 },
+  successText: { textAlign: 'center', fontSize: 16, lineHeight: 24 },
+  emailBold: { fontFamily: typography.families.bold },
+  textButtonText: { fontSize: 15, fontFamily: typography.families.bold },
+  emailForm: { gap: 14 },
+  backButton: { alignSelf: 'flex-start', paddingVertical: 2 },
+  backButtonText: { fontSize: 16, fontFamily: typography.families.bold },
+  emailTitle: { fontFamily: typography.families.bold, fontSize: 27, letterSpacing: -0.6 },
+  inputGroup: { gap: 8 },
+  inputLabel: { fontSize: 14, fontFamily: typography.families.bold },
+  input: { height: 54, borderRadius: 18, borderWidth: 1, paddingHorizontal: 17, fontSize: 16, fontFamily: typography.families.regular },
+  primaryButton: { height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center' },
+  primaryButtonText: { fontSize: 16, fontFamily: typography.families.bold },
   googleButton: { height: 56, borderRadius: 28, backgroundColor: '#FF009D', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, paddingHorizontal: 20 },
   googleIcon: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   googleButtonText: { color: '#FFFFFF', fontSize: 16, fontFamily: typography.families.bold },
   appleButton: { width: '100%', height: 56 },
   divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 2 },
   dividerLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: '#6B5A70' },
-  dividerText: { color: '#9C8FA2', paddingHorizontal: 14, fontSize: 15, fontFamily: typography.families.bold },
-  emailButton: { height: 58, borderRadius: 29, borderWidth: 1, borderColor: '#49334F', backgroundColor: '#1A071F', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 },
+  dividerText: { paddingHorizontal: 14, fontSize: 15, fontFamily: typography.families.bold },
+  emailButton: { height: 58, borderRadius: 29, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 },
   emailButtonText: { color: '#FFFFFF', fontSize: 17, fontFamily: typography.families.regular },
-  emailForm: { gap: 18 },
-  backButton: { alignSelf: 'flex-start', paddingVertical: 2 },
-  backButtonText: { fontSize: 16, fontFamily: typography.families.bold },
-  emailTitle: { color: '#FFFFFF', fontFamily: typography.families.bold, fontSize: 27, letterSpacing: -0.6 },
-  emailSubtitle: { color: '#AFA3B8', marginTop: 5, fontSize: 15, lineHeight: 22 },
-  inputGroup: { gap: 8 },
-  inputLabel: { color: '#FFFFFF', fontSize: 14, fontFamily: typography.families.bold },
-  input: { height: 54, borderRadius: 18, borderWidth: 1, paddingHorizontal: 17, fontSize: 16, fontFamily: typography.families.regular, backgroundColor: '#FFFFFF12', color: '#FFFFFF', borderColor: '#FFFFFF26' },
   termsContainer: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   checkboxHit: { marginTop: 1 },
   checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, justifyContent: 'center', alignItems: 'center', marginTop: 1 },
   termsText: { flex: 1, color: '#AFA3B8', fontSize: 13, lineHeight: 19 },
   termsHighlight: { fontFamily: typography.families.bold },
-  primaryButton: { height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center' },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontFamily: typography.families.bold },
-  magicLinkContainer: { alignItems: 'center', gap: 12, paddingVertical: 8 },
-  magicLinkIconBg: { width: 64, height: 64, borderRadius: 32, justifyContent: 'center', alignItems: 'center', marginBottom: 2 },
-  successTitle: { color: '#FFFFFF', fontFamily: typography.families.bold, fontSize: 25, letterSpacing: -0.5 },
-  successText: { color: '#CFC3D2', textAlign: 'center', fontSize: 16, lineHeight: 24 },
-  emailBold: { color: '#FFFFFF', fontFamily: typography.families.bold },
-  successHint: { color: '#AFA3B8', textAlign: 'center', fontSize: 14, lineHeight: 20 },
-  textButton: { paddingVertical: 8, alignItems: 'center' },
-  textButtonText: { fontSize: 15, fontFamily: typography.families.bold },
   footer: { alignItems: 'center', gap: 10, paddingTop: 14 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   footerText: { color: '#AFA3B8', fontSize: 15 },

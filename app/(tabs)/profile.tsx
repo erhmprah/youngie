@@ -1,7 +1,7 @@
 // app/(tabs)/profile.tsx
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { StyleSheet, View, ScrollView, TouchableOpacity, FlatList, ActivityIndicator, Alert, Image, Dimensions } from 'react-native';
+import { StyleSheet, View, ScrollView, TouchableOpacity, FlatList, ActivityIndicator, Alert, Dimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
@@ -22,10 +22,8 @@ import { SkeletonProfile, SkeletonGrid } from '@/components/ui/skeleton';
 import { spacing, typography, borderRadius, shadows, sizes } from '@/constants/design-tokens';
 import { ImageViewerModal } from '@/components/image-viewer-modal';
 import { compressImageForUpload } from '@/utils/media-optimization';
-import { getVideoSource } from '@/utils/video-source';
 import { OptimizedStorageImage } from '@/components/optimized-storage-image';
 import * as Haptics from 'expo-haptics';
-import { VideoView, useVideoPlayer } from 'expo-video';
 
 const { width } = Dimensions.get('window');
 const POSTS_PAGE_SIZE = 20;
@@ -477,7 +475,7 @@ export default function ProfileScreen() {
             <ThemedView style={styles.container}>
                 <View style={styles.coverPhotoContainer}>
                     {user?.coverPhoto ? (
-                        <OptimizedStorageImage imagePath={user.coverPhoto} transform={{ width: 1280, quality: 75 }} style={styles.coverPhoto} cachePolicy="memory-disk" contentFit="cover" />
+                        <OptimizedStorageImage imagePath={user.coverPhoto} transform={{ width: 640, quality: 70 }} style={styles.coverPhoto} cachePolicy="memory-disk" contentFit="cover" />
                     ) : (
                         <LinearGradient colors={[primaryColor + '20', primaryColor + '10']} style={styles.coverPhotoPlaceholder} />
                     )}
@@ -715,9 +713,9 @@ export default function ProfileScreen() {
             return (
                 <TouchableOpacity style={[styles.postItem, { borderColor }]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push(`/post/${item._id}`); }}>
                     {thumbnailUri ? (
-                        <OptimizedStorageImage imagePath={thumbnailUri} transform={{ width: 480, quality: 75 }} style={styles.postThumbnail} cachePolicy="memory-disk" contentFit="cover" />
+                        <OptimizedStorageImage imagePath={thumbnailUri} transform={{ width: 320, quality: 70 }} style={styles.postThumbnail} cachePolicy="memory-disk" contentFit="cover" />
                     ) : item.video ? (
-                        <PostVideoThumbnail uri={getImageUrl(item.video)!} style={styles.postThumbnail} />
+                        <PostVideoThumbnail style={styles.postThumbnail} />
                     ) : null}
                     {thumbnailUri && item.video && (
                         <View style={styles.videoBadge}>
@@ -849,7 +847,7 @@ export default function ProfileScreen() {
                     onLongPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); handleDeleteAlbumPhoto(item._id); }}
                     onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setSelectedImage(getImageUrl(item.image) ?? null); setSelectedPhotoId(item._id); }}
                 >
-                    <OptimizedStorageImage imagePath={item.image} transform={{ width: 480, quality: 75 }} style={styles.postThumbnail} cachePolicy="memory-disk" contentFit="cover" />
+                    <OptimizedStorageImage imagePath={item.image} transform={{ width: 320, quality: 70 }} style={styles.postThumbnail} cachePolicy="memory-disk" contentFit="cover" />
                 </TouchableOpacity>
             );
         }
@@ -894,19 +892,11 @@ export default function ProfileScreen() {
     );
 }
 
-function PostVideoThumbnail({ uri, style }: { uri: string; style: any }) {
-    const player = useVideoPlayer(getVideoSource(uri), (p) => {
-        p.loop = true;
-        p.muted = true;
-        p.play();
-    });
+function PostVideoThumbnail({ style }: { style: any }) {
     return (
-        <VideoView
-            player={player}
-            style={style}
-            nativeControls={false}
-            contentFit="cover"
-        />
+        <View style={[style, { backgroundColor: '#222', alignItems: 'center', justifyContent: 'center' }]}>
+            <IconSymbol name="play.fill" size={28} color="white" />
+        </View>
     );
 }
 

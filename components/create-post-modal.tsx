@@ -10,7 +10,7 @@ import { ThemedView } from './themed-view';
 import { ThemedText } from './themed-text';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import { spacing, borderRadius, typography } from '@/constants/design-tokens';
-import { postAPI, userAPI, getImageUrl } from '@/utils/api';
+import { postAPI, userAPI } from '@/utils/api';
 import { cacheService } from '@/utils/cache';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useAuth } from '@/contexts/AuthContext';
@@ -21,6 +21,7 @@ import { CustomAlert } from '@/utils/alert';
 import { compressImageForUpload } from '@/utils/media-optimization';
 import { compressVideoForUpload } from '@/utils/video-optimization';
 import { getVideoSource } from '@/utils/video-source';
+import { OptimizedStorageImage } from '@/components/optimized-storage-image';
 
 interface CreatePostModalProps {
     visible: boolean;
@@ -348,7 +349,13 @@ export function CreatePostModal({ visible, onClose, onPost, initialAnonymous = f
                         {isAnonymous ? (
                             <Image source={{ uri: 'https://i.pravatar.cc/150?u=anon' }} style={styles.avatar} />
                         ) : user?.profilePhoto ? (
-                            <Image source={{ uri: getImageUrl(user.profilePhoto) }} style={styles.avatar} />
+                            <OptimizedStorageImage
+                                imagePath={user.profilePhoto}
+                                transform={{ width: 96, height: 96, quality: 65, resize: 'cover' }}
+                                style={styles.avatar}
+                                cachePolicy="memory-disk"
+                                contentFit="cover"
+                            />
                         ) : (
                             <View style={[styles.avatar, { backgroundColor: surfaceColor }]}><Ionicons name="person" size={20} color={lightTextColor} /></View>
                         )}
@@ -565,7 +572,13 @@ export function CreatePostModal({ visible, onClose, onPost, initialAnonymous = f
                                         >
                                             <View style={[styles.userAvatar, { backgroundColor: surfaceColor }]}>
                                                 {item.profilePhoto ? (
-                                                    <Image source={{ uri: getImageUrl(item.profilePhoto) }} style={styles.avatarImage} />
+                                                    <OptimizedStorageImage
+                                                        imagePath={item.profilePhoto}
+                                                        transform={{ width: 96, height: 96, quality: 65, resize: 'cover' }}
+                                                        style={styles.avatarImage}
+                                                        cachePolicy="memory-disk"
+                                                        contentFit="cover"
+                                                    />
                                                 ) : (
                                                     <Ionicons name="person" size={20} color={lightTextColor} />
                                                 )}

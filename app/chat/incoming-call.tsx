@@ -1,14 +1,14 @@
 
 import React, { useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getSocket, joinChat, onVoiceCallEnd, offVoiceCallEnd } from '@/utils/socket';
 import CallService from '@/utils/call-service';
 import { useThemeColor } from '@/hooks/use-theme-color';
-import { getImageUrl } from '@/utils/api';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { spacing, typography } from '@/constants/design-tokens';
+import { OptimizedStorageImage } from '@/components/optimized-storage-image';
 
 export default function IncomingCallScreen() {
   const { offer, caller, chatId } = useLocalSearchParams();
@@ -75,7 +75,13 @@ export default function IncomingCallScreen() {
     <SafeAreaView style={[styles.container, { backgroundColor: primaryColor }]}>
       <View style={styles.callInfoContainer}>
         {parsedCaller.profilePhoto ? (
-          <Image source={{ uri: getImageUrl(parsedCaller.profilePhoto) }} style={styles.avatar} />
+          <OptimizedStorageImage
+            imagePath={parsedCaller.profilePhoto}
+            transform={{ width: 256, height: 256, quality: 70, resize: 'cover' }}
+            style={styles.avatar}
+            cachePolicy="memory-disk"
+            contentFit="cover"
+          />
         ) : (
           <View style={styles.avatarPlaceholder}>
             <IconSymbol name="person.fill" size={50} color="white" />

@@ -9,10 +9,11 @@ import { ThemedText } from '@/components/themed-text';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import { useAuth } from '@/contexts/AuthContext';
-import { userAPI, getImageUrl, postAPI } from '@/utils/api';
+import { userAPI, postAPI } from '@/utils/api';
 import { EditProfileModal } from '@/components/edit-profile-modal';
 import { spacing, borderRadius, typography } from '@/constants/design-tokens';
 import { CustomAlert } from '@/utils/alert';
+import { OptimizedStorageImage } from '@/components/optimized-storage-image';
 
 export default function ProfileScreen() {
     const router = useRouter();
@@ -149,7 +150,13 @@ export default function ProfileScreen() {
                     <View style={styles.profileHeader}>
                         <TouchableOpacity onPress={handlePickImage} disabled={isUploadingPhoto} style={styles.avatarContainer}>
                             {user.profilePhoto ? (
-                                <Image source={{ uri: getImageUrl(user.profilePhoto) }} style={styles.avatar} />
+                                <OptimizedStorageImage
+                                    imagePath={user.profilePhoto}
+                                    transform={{ width: 256, height: 256, quality: 70, resize: 'cover' }}
+                                    style={styles.avatar}
+                                    cachePolicy="memory-disk"
+                                    contentFit="cover"
+                                />
                             ) : (
                                 <View style={[styles.avatarPlaceholder, { backgroundColor: surfaceColor }]}>
                                     <IconSymbol name="person.fill" size={40} color={lightTextColor} />

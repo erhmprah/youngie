@@ -2,10 +2,9 @@ import React, { createContext, useState, useCallback, useEffect } from 'react';
 import { Platform, Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNetwork } from '@/contexts/NetworkContext';
-import api, { BASE_URL, authAPI } from '@/utils/api';
+import api, { BASE_URL } from '@/utils/api';
 import { disconnectSocket } from '@/utils/socket';
 import { supabase } from '@/utils/supabase';
-import { signOutFirebase, waitForFirebaseUser } from '@/utils/firebase-auth';
 import { getClientLocation, getDeviceName } from '@/utils/deviceInfo';
 import { toUserCopy, toUserError } from '@/utils/error-messages';
 
@@ -62,7 +61,6 @@ try {
        } catch (error) {
           console.warn('Supabase sign out failed during suspension handling:', error);
        }
-       await signOutFirebase();
        await AsyncStorage.multiRemove([
           'authToken',
           'sessionId',
@@ -201,7 +199,6 @@ try {
          } catch (error) {
             console.warn('Supabase sign out failed:', error);
          }
-         await signOutFirebase();
          setUser(null);
          setSessionId(null);
       } catch (error: any) {
@@ -297,59 +294,11 @@ try {
          }
       }, [handleSuspension]);
 
-      const tryFirebaseRestore = useCallback(async (): Promise<boolean> => {
-         try {
-            const firebaseUser = await waitForFirebaseUser(3000);
-            if (!firebaseUser) return false;
-
-            const idToken = await firebaseUser.getIdToken();
-            const [deviceName, clientLocation] = await Promise.all([
-               getDeviceName(),
-               getClientLocation(),
-            ]);
-
-            const response = await authAPI.firebaseLogin(idToken, deviceName, clientLocation);
-            const data = response.data;
-
-            if (data?.needsProfileCompletion === false && data?.token) {
-               await AsyncStorage.setItem('authToken', data.token);
-               await AsyncStorage.setItem(CACHED_USER_KEY, JSON.stringify(data.user));
-               if (data.sessionId) {
-                  await AsyncStorage.setItem('sessionId', data.sessionId);
-                  setSessionId(data.sessionId);
-               }
-               await AsyncStorage.setItem('profileCompleted', 'true');
-               setUser(data.user);
-               return true;
-            }
-
-            if (data?.needsProfileCompletion === true) {
-               await AsyncStorage.setItem('firebaseUid', data.firebaseUid);
-               await AsyncStorage.setItem('userEmail', data.email);
-               await AsyncStorage.setItem('pendingProfileCompletion', 'true');
-               return false;
-            }
-
-            return false;
-         } catch (error: any) {
-            const status = error?.response?.status;
-            if (status === 403) {
-               await handleSuspension(error?.response?.data?.msg || 'You are not authorized to use this app.');
-               return false;
-            }
-            console.warn('Firebase restore error:', error?.message || error);
-            return false;
-         }
-      }, [handleSuspension]);
-
       useEffect(() => {
          const restoreAuth = async () => {
             try {
                const token = await AsyncStorage.getItem('authToken');
                if (!token) {
-                  // Prefer Firebase when configured, then fall back to Supabase.
-                  const restored = await tryFirebaseRestore();
-                  if (restored) return;
                   await trySupabaseRestore();
                   return;
                }
@@ -417,7 +366,7 @@ try {
         };
 
         void restoreAuth();
-     }, [handleSuspension, trySupabaseRestore, tryFirebaseRestore]);
+     }, [handleSuspension, trySupabaseRestore]);
 
      useEffect(() => {
         if (!user?._id) return;

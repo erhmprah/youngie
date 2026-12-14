@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image, Alert, NativeModules, Platform, PermissionsAndroid } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Alert, NativeModules, Platform, PermissionsAndroid } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RTCPeerConnection, RTCIceCandidate, RTCSessionDescription, mediaDevices } from 'react-native-webrtc';
@@ -11,9 +11,10 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { ThemedView } from '@/components/themed-view';
 import { ThemedText } from '@/components/themed-text';
 import { useThemeColor } from '@/hooks/use-theme-color';
-import { getImageUrl, chatAPI } from '@/utils/api';
+import { chatAPI } from '@/utils/api';
 import { spacing, borderRadius, typography } from '@/constants/design-tokens';
 import CallService from '@/utils/call-service';
+import { OptimizedStorageImage } from '@/components/optimized-storage-image';
 
 export default function VoiceCallScreen() {
   const { chatId, name, image, offer: offerString } = useLocalSearchParams();
@@ -332,7 +333,15 @@ export default function VoiceCallScreen() {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: primaryColor }]}>
       <ThemedView style={styles.callInfoContainer}>
-        {image && <Image source={{ uri: getImageUrl(image as string) }} style={styles.avatar} />}
+        {image && (
+          <OptimizedStorageImage
+            imagePath={image as string}
+            transform={{ width: 256, height: 256, quality: 70, resize: 'cover' }}
+            style={styles.avatar}
+            cachePolicy="memory-disk"
+            contentFit="cover"
+          />
+        )}
         <ThemedText type="title" style={styles.name}>{name}</ThemedText>
         <ThemedText style={styles.status}>
           {callStatus === 'In call' ? formatDuration(callDuration) : callStatus}

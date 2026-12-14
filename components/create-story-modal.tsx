@@ -10,12 +10,13 @@ import { useThemeColor } from '@/hooks/use-theme-color';
 import { spacing, borderRadius, typography } from '@/constants/design-tokens';
 import { IconSymbol } from './ui/icon-symbol';
 import { MediaPickerButton, MediaPickerResult } from './media-picker-button';
-import { storyAPI, getImageUrl } from '@/utils/api';
+import { storyAPI } from '@/utils/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { compressImageForUpload } from '@/utils/media-optimization';
 import { compressVideoForUpload } from '@/utils/video-optimization';
 import { getVideoSource } from '@/utils/video-source';
+import { OptimizedStorageImage } from '@/components/optimized-storage-image';
 
 function VideoPreview({ videoUri }: { videoUri: string }) {
     const player = useVideoPlayer(getVideoSource(videoUri));
@@ -162,7 +163,13 @@ export function CreateStoryModal({ visible, onClose, onCreate }: CreateStoryModa
                 <ScrollView style={styles.content}>
                     <View style={styles.userInfo}>
                         {user?.profilePhoto || user?.avatar ? (
-                            <Image source={{ uri: getImageUrl(user?.profilePhoto || user?.avatar) }} style={styles.avatar} />
+                            <OptimizedStorageImage
+                                imagePath={user?.profilePhoto || user?.avatar}
+                                transform={{ width: 96, height: 96, quality: 65, resize: 'cover' }}
+                                style={styles.avatar}
+                                cachePolicy="memory-disk"
+                                contentFit="cover"
+                            />
                         ) : (
                             <View style={[styles.avatar, { backgroundColor: 'rgba(0,0,0,0.1)', justifyContent: 'center', alignItems: 'center' }]}>
                                 <IconSymbol name="person.fill" size={20} color={textColor} />

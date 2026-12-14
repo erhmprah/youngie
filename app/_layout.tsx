@@ -7,7 +7,7 @@ import { Feather, Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import 'react-native-reanimated';
 
-import { AppState, Platform } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import AuthLoadingScreen from '@/components/auth-loading-screen';
@@ -372,11 +372,72 @@ function RootLayoutNav() {
       return;
     }
 
-    console.log('App navigation ready, not signed in');
+    // Handle auth and reset-password links before redirecting to /login.
+    const handleDeepLink = async (url: string | null | undefined): Promise<boolean> => {
+      if (!url) return false;
 
-    // Not signed in - go to login
-    router.replace('/login');
-  }, [isLoading, isCheckingSupabase, isSignedIn, hasSupabaseSession, router]);
+      try {
+        const parsedUrl = new URL(url);
+        const isResetPassword = parsedUrl.pathname.includes('reset-password');
+
+        // Stash the URL so the destination screen can read it.
+        await AsyncStorage.setItem('pendingDeepLinkUrl', url);
+
+        if (isResetPassword) {
+          if (currentRouteName !== '/reset-password') {
+            router.replace('/reset-password');
+          }
+        } else {
+          if (currentRouteName !== '/auth/callback') {
+            router.replace('/auth/callback');
+          }
+        }
+        return true;
+      } catch (e) {
+        console.warn('Deep link handling error:', e);
+        return false;
+      }
+    };
+
+    (async () => {
+      const initialUrl = await Linking.getInitialURL();
+      const deepLinkHandled = await handleDeepLink(initialUrl);
+      if (deepLinkHandled) return;
+
+      // Not signed in - go to login
+      router.replace('/login');
+    })();
+  }, [isLoading, isCheckingSupabase, isSignedIn, hasSupabaseSession, router, currentRouteName]);
+
+  // Warm start: URL delivered while app is running
+  useEffect(() => {
+    if (isLoading || isCheckingSupabase || !fontsLoaded) return;
+
+    const subscription = Linking.addEventListener('url', async (event) => {
+      try {
+        const parsedUrl = new URL(event.url);
+        const isResetPassword = parsedUrl.pathname.includes('reset-password');
+
+        await AsyncStorage.setItem('pendingDeepLinkUrl', event.url);
+
+        if (isResetPassword) {
+          if (currentRouteName !== '/reset-password') {
+            router.replace('/reset-password');
+          }
+        } else {
+          if (currentRouteName !== '/auth/callback') {
+            router.replace('/auth/callback');
+          }
+        }
+      } catch (e) {
+        console.warn('Deep link handling error:', e);
+      }
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [isLoading, isCheckingSupabase, fontsLoaded, router, currentRouteName]);
 
   // Ensure the Android notification channels used by server-pushed
   // notifications exist as early as possible. The backend sends pushes with

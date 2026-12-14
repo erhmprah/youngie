@@ -63,7 +63,7 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     storage: AsyncStorage,
     autoRefreshToken: true,
     persistSession: true,
-    detectSessionInUrl: true, // Enable for magic link to work
+    detectSessionInUrl: true,
   },
   // Global fetch options with retry logic
   global: {
@@ -167,6 +167,8 @@ export const handleOAuthCallback = async (url: string) => {
     const hashParams = new URLSearchParams(urlObj.hash.replace(/^#/, ''));
     const params = urlObj.searchParams;
     const code = params.get('code') || hashParams.get('code');
+    const tokenHash = params.get('token_hash') || hashParams.get('token_hash');
+    const otpType = params.get('type') || hashParams.get('type');
     const errorDescription =
       params.get('error_description') || hashParams.get('error_description');
 
@@ -176,6 +178,15 @@ export const handleOAuthCallback = async (url: string) => {
 
     if (code) {
       const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error) throw error;
+      return data.session;
+    }
+
+    if (tokenHash && (otpType === 'magiclink' || otpType === 'signup')) {
+      const { data, error } = await supabase.auth.verifyOtp({
+        token_hash: tokenHash,
+        type: otpType,
+      });
       if (error) throw error;
       return data.session;
     }
@@ -380,76 +391,44 @@ export const updatePassword = async (newPassword: string): Promise<{ error: Erro
   }
 };
 
-// ============================================
-// MAGIC LINK AUTHENTICATION
-// ============================================
-
-// Sign in with magic link (email link)
-export const signInWithMagicLink = async (
-  email: string
+const sendMagicLink = async (
+  email: string,
+  shouldCreateUser: boolean
 ): Promise<{ data: { user: any }; error: Error | null }> => {
   try {
-    // Use exp+youngie scheme for development client compatibility
-    const redirectTo = 'youngie://auth/callback';
-    
     const { data, error } = await supabase.auth.signInWithOtp({
       email,
       options: {
-        emailRedirectTo: redirectTo,
+        emailRedirectTo: 'youngie://auth/callback',
+        shouldCreateUser,
       },
     });
 
     if (error) throw error;
-    
     return { data: { user: data.user }, error: null };
   } catch (error: any) {
-    console.error('Magic Link Sign In Error:', error);
-    
-    // Check if it's a network error
-    const errorMessage = error.message?.toLowerCase() || '';
-    const isNetworkError = 
-      errorMessage === 'network request failed' ||
-      errorMessage.includes('network') ||
-      errorMessage.includes('fetch') ||
-      error.name === 'TypeError';
-    
+    const message = error?.message?.toLowerCase() || '';
+    const isNetworkError =
+      message === 'network request failed' ||
+      message.includes('network') ||
+      message.includes('fetch') ||
+      error?.name === 'TypeError';
+
     if (isNetworkError) {
-      const networkError = new Error('Unable to connect. Please check your internet connection and try again.');
+      const networkError = new Error(
+        'Unable to connect. Please check your internet connection and try again.'
+      );
       (networkError as any).isNetworkError = true;
-      (networkError as any).originalError = error;
       return { data: { user: null }, error: networkError };
     }
-    
-    return { data: { user: null }, error };
-  }
-};
 
-// Sign up with magic link (auto-confirm email)
-export const signUpWithMagicLink = async (
-  email: string
-): Promise<{ data: { user: any }; error: Error | null }> => {
-  try {
-    // Use exp+youngie scheme for development client compatibility
-    const redirectTo = 'exp+youngie://auth/callback';
-    
-    const { data, error } = await supabase.auth.signInWithOtp({
-      email,
-      options: {
-        emailRedirectTo: redirectTo,
-        shouldCreateUser: true,
-      },
-    });
-
-    if (error) throw error;
-    
-    return { data: { user: data.user }, error: null };
-  } catch (error: any) {
-    console.error('Magic Link Sign Up Error:', error);
     return {
       data: { user: null },
-      error: new Error(
-        toUserCopy(error, 'We could not send the sign-in link. Please try again.')
-      ),
+      error: safeSupabaseError(error, 'We could not send the sign-in link. Please try again.'),
     };
   }
 };
+
+export const signInWithMagicLink = (email: string) => sendMagicLink(email, false);
+
+export const signUpWithMagicLink = (email: string) => sendMagicLink(email, true);

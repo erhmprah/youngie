@@ -63,6 +63,7 @@ interface FeedCardProps {
     onFavorite?: (postId: string) => void;
     shouldPlay?: boolean;
     shouldLoadMedia?: boolean;
+    onRequestVideoPlayback?: () => void;
     compactInteractions?: boolean;
     communityId?: string;
     voteAPI?: (postId: string, optionIndex: number) => Promise<any>;
@@ -131,7 +132,53 @@ function InlineVideo({ uri, shouldPlay, style, onAspectRatioChange }: { uri: str
     );
 }
 
-export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete, onReport, onUpdate, onLike, onComment, onFavorite, shouldPlay, shouldLoadMedia = true, compactInteractions = false, communityId, voteAPI, presentation = 'feed' }: FeedCardProps) => {
+function FeedInlineVideo({
+    uri,
+    shouldPlay,
+    style,
+    onPlay,
+    onOpen,
+    onAspectRatioChange,
+}: {
+    uri: string;
+    shouldPlay?: boolean;
+    style: any;
+    onPlay: () => void;
+    onOpen: () => void;
+    onAspectRatioChange?: (width: number, height: number) => void;
+}) {
+    const [started, setStarted] = useState(false);
+
+    if (!started) {
+        return (
+            <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                    setStarted(true);
+                    onPlay();
+                }}
+                style={[style, styles.videoTapToPlay]}
+                accessibilityRole="button"
+                accessibilityLabel="Play video"
+            >
+                <Ionicons name="play-circle" size={64} color="white" />
+            </TouchableOpacity>
+        );
+    }
+
+    return (
+        <TouchableOpacity activeOpacity={0.9} onPress={onOpen} style={style}>
+            <InlineVideo
+                uri={uri}
+                shouldPlay={shouldPlay ?? true}
+                style={style}
+                onAspectRatioChange={onAspectRatioChange}
+            />
+        </TouchableOpacity>
+    );
+}
+
+export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete, onReport, onUpdate, onLike, onComment, onFavorite, shouldPlay, shouldLoadMedia = true, onRequestVideoPlayback, compactInteractions = false, communityId, voteAPI, presentation = 'feed' }: FeedCardProps) => {
     const [post, setPost] = useState(initialPost);
     const [optionsVisible, setOptionsVisible] = useState(false);
     const [editModalVisible, setEditModalVisible] = useState(false);
@@ -364,8 +411,8 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
     const isVideoMedia = post.media?.length
         ? post.media[activeImageIndex]?.type === 'video'
         : Boolean(post.video);
-    const mediaAspectRatio = resolvedMediaWidth / resolvedMediaHeight
-        / (isVideoMedia ? FEED_VIDEO_HEIGHT_SCALE : 1);
+    const rawMediaAspectRatio = resolvedMediaWidth / resolvedMediaHeight / (isVideoMedia ? FEED_VIDEO_HEIGHT_SCALE : 1);
+    const mediaAspectRatio = Math.min(Math.max(rawMediaAspectRatio, 0.5), 2);
     const resolvedVoteAPI = voteAPI ?? (communityId ? ((postId: string, optionIndex: number) => communityAPI.voteFeedPoll(communityId, postId, optionIndex)) : undefined);
 
     const handleEdit = () => {
@@ -618,7 +665,7 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
                                     <TouchableOpacity style={styles.mediaSlide} activeOpacity={0.8} onPress={() => handleMediaTap(item.url, item.type)}>
                                         <OptimizedStorageImage
                                             imagePath={item.url}
-                                            transform={{ width: 800, quality: 75 }}
+                                            transform={{ width: 640, quality: 70 }}
                                             style={[styles.mediaFrame, { width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius }]}
                                             contentFit="cover"
                                             cachePolicy="memory-disk"
@@ -628,14 +675,16 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
 
                                     </TouchableOpacity>
                                 ) : (
-                                    <TouchableOpacity style={styles.mediaSlide} activeOpacity={0.8} onPress={() => handleMediaTap(item.url, item.type)}>
-                                        <InlineVideo
+                                    <View style={styles.mediaSlide}>
+                                        <FeedInlineVideo
                                             uri={getImageUrl(item.url) || ''}
-                                            shouldPlay={Boolean(shouldPlay) && activeImageIndex === index && !previewMedia}
+                                            shouldPlay={shouldPlay === undefined ? undefined : Boolean(shouldPlay) && activeImageIndex === index && !previewMedia}
                                             style={{ width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius }}
+                                            onPlay={() => onRequestVideoPlayback?.()}
+                                            onOpen={() => handleMediaTap(item.url, item.type)}
                                             onAspectRatioChange={activeImageIndex === index ? updateMediaAspectRatio : undefined}
                                         />
-                                    </TouchableOpacity>
+                                    </View>
                                 )}
                             </View>
                         )}
@@ -666,7 +715,7 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
                                     <TouchableOpacity style={styles.mediaSlide} activeOpacity={0.8} onPress={() => handleMediaTap(item, 'image')}>
                                         <OptimizedStorageImage
                                             imagePath={item}
-                                            transform={{ width: 800, quality: 75 }}
+                                            transform={{ width: 640, quality: 70 }}
                                             style={[styles.mediaFrame, { width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius }]}
                                             contentFit="cover"
                                             cachePolicy="memory-disk"
@@ -700,7 +749,7 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
                     <TouchableOpacity activeOpacity={0.8} onPress={() => handleMediaTap(post.image || '', 'image')} style={{ width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius, overflow: 'hidden' }}>
                         <OptimizedStorageImage
                             imagePath={post.image}
-                            transform={{ width: 800, quality: 75 }}
+                            transform={{ width: 640, quality: 70 }}
                             style={[styles.mediaFrame, { width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius }]}
                             contentFit="cover"
                             cachePolicy="memory-disk"
@@ -712,14 +761,14 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
                         <View style={[styles.mediaFrame, { width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius }]} />
                     )
                 )                 : post.video ? (
-                    shouldLoadMedia ? <TouchableOpacity activeOpacity={0.8} onPress={() => handleMediaTap(post.video || '', 'video')} style={{ width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius, overflow: 'hidden' }}>
-                        <InlineVideo
+                    shouldLoadMedia ? <FeedInlineVideo
                             uri={getImageUrl(post.video) || ''}
-                            shouldPlay={Boolean(shouldPlay) && !previewMedia}
+                            shouldPlay={shouldPlay === undefined ? undefined : Boolean(shouldPlay) && !previewMedia}
                             style={{ width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius }}
+                            onPlay={() => onRequestVideoPlayback?.()}
+                            onOpen={() => handleMediaTap(post.video || '', 'video')}
                             onAspectRatioChange={updateMediaAspectRatio}
                         />
-                    </TouchableOpacity>
                     : <View style={[styles.mediaFrame, { width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius }]} />
                 ) : null}
             </View>
@@ -945,6 +994,11 @@ const styles = StyleSheet.create({
         borderRadius: 5,
         backgroundColor: '#4CAF50',
         borderWidth: 2,
+    },
+    videoTapToPlay: {
+        backgroundColor: 'rgba(0,0,0,0.12)',
+        justifyContent: 'center',
+        alignItems: 'center',
     },
     imageCounter: {
         position: 'absolute',

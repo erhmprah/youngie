@@ -1,5 +1,5 @@
 // app/auth/callback.tsx
-// This page handles the OAuth callback from Supabase and magic link clicks
+// This page handles Supabase OAuth and email-link callbacks.
 // It parses the URL parameters and exchanges the auth code for a session
 
 import React, { useEffect, useState } from 'react';
@@ -19,7 +19,6 @@ import * as WebBrowser from 'expo-web-browser';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase, handleOAuthCallback } from '@/utils/supabase';
-import { completeFirebaseSignIn, completeSignInWithEmailLinkFirebase, waitForFirebaseUser } from '@/utils/firebase-auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authAPI } from '@/utils/api';
 import { getClientLocation, getDeviceName } from '@/utils/deviceInfo';
@@ -170,16 +169,14 @@ export default function AuthCallback() {
     let isMounted = true;
     let hasNavigated = false;
 
-    // Resolve once a session has been established (by magic link / OAuth). The
-    // processCallback promise waits on this so a redirect to /login doesn't win
-    // the race against Supabase's asynchronous session detection.
+    // Wait for session restoration so a redirect to /login doesn't interrupt
+    // callback processing.
     let resolveSession: ((session: any) => void) | null = null;
     const sessionReady = new Promise<any>((resolve) => {
       resolveSession = resolve;
     });
 
-    // Listen for the magic-link URL being opened while the app is already running
-    // (warm start). On cold start the URL is delivered via Linking.getInitialURL().
+    // Listen for callback URLs opened while the app is already running.
     const processCallbackUrl = async (callbackUrl: string) => {
       try {
         let url = callbackUrl;
@@ -190,29 +187,8 @@ export default function AuthCallback() {
 
         const parsedUrl = new URL(url);
 
-        // Firebase email-link (magic link) completion. These URLs carry an
-        // oobCode + apiKey (and mode=signIn) rather than Supabase tokens.
-        const oobCode = parsedUrl.searchParams.get('oobCode');
-        const mode = parsedUrl.searchParams.get('mode');
-        const firebaseApiKey = parsedUrl.searchParams.get('apiKey');
-        if (oobCode || mode === 'signIn' || (firebaseApiKey && parsedUrl.searchParams.has('mode'))) {
-          try {
-            const { data, error } = await completeSignInWithEmailLinkFirebase(url);
-            if (!error && data?.user && isMounted) {
-              setStatus('success');
-              await navigateToNextScreenFirebase(data.user);
-              return true;
-            }
-            if (error) {
-              console.warn('Firebase email-link completion failed:', error.message);
-            }
-          } catch (e) {
-            console.warn('Firebase email-link handling error:', e);
-          }
-        }
-
         const hashParams = new URLSearchParams(parsedUrl.hash.replace(/^#/, ''));
-        const hasAuthData = ['code', 'access_token'].some(
+        const hasAuthData = ['code', 'access_token', 'token_hash'].some(
           key => parsedUrl.searchParams.has(key) || hashParams.has(key)
         );
         if (!hasAuthData) return false;
@@ -223,7 +199,7 @@ export default function AuthCallback() {
         await navigateToNextScreen(session);
         return true;
       } catch (error: any) {
-        console.error('Could not process magic-link callback:', error?.message || error);
+        console.error('Could not process auth callback:', error?.message || error);
         return false;
       }
     };
@@ -310,45 +286,17 @@ export default function AuthCallback() {
       }
     };
 
-    // Firebase counterpart of navigateToNextScreen: syncs a Firebase user with
-    // the backend (MongoDB JWT) and routes to tabs or complete-profile.
-    const navigateToNextScreenFirebase = async (firebaseUser: any) => {
-      if (hasNavigated) return;
-      hasNavigated = true;
-
-      console.log('navigateToNextScreenFirebase called');
-
-      try {
-        const idToken = await firebaseUser.getIdToken();
-        const result = await completeFirebaseSignIn(idToken);
-
-        if (result.suspended) {
-          setStatus('error');
-          return;
-        }
-
-        if (result.needsProfileCompletion) {
-          await AsyncStorage.setItem('pendingProfileCompletion', 'true');
-          router.replace('/complete-profile');
-          return;
-        }
-
-        if (result.user) {
-          updateUser(result.user);
-        }
-
-        router.replace('/(tabs)');
-      } catch (error: any) {
-        console.error('Firebase sync failed:', error?.message || error);
-        setStatus('error');
-      }
-    };
-
     const processCallback = async () => {
       try {
         console.log('Processing auth callback...');
 
         let initialUrl = await Linking.getInitialURL();
+        if (!initialUrl) {
+          // Warm start: Linking.getInitialURL() is already consumed; read the URL
+          // stashed by the root deep-link handler in _layout.tsx.
+          initialUrl = await AsyncStorage.getItem('pendingDeepLinkUrl');
+          await AsyncStorage.removeItem('pendingDeepLinkUrl');
+        }
         if (initialUrl && await processCallbackUrl(initialUrl)) return;
 
         // First, check if we already have a Supabase session (fast, local)
@@ -361,22 +309,7 @@ export default function AuthCallback() {
           return;
         }
 
-        // Firebase: Google/Apple sign-in completes in the screen before this
-        // screen mounts, so a Firebase session is usually already present. Sync
-        // it with the backend instead of falling through to the Supabase flow.
-        try {
-          const firebaseUser = await waitForFirebaseUser(1500);
-          if (firebaseUser && isMounted) {
-            console.log('Firebase session present - syncing with backend');
-            setStatus('success');
-            setTimeout(() => navigateToNextScreenFirebase(firebaseUser), 100);
-            return;
-          }
-        } catch (e) {
-          console.warn('Firebase session check failed:', e);
-        }
-
-        // If no session yet, wait briefly for Supabase to process the URL (magic link)
+        // If no session exists yet, wait briefly for the OAuth session to settle.
         // as it may take a moment to establish the session from URL params
         await new Promise(resolve => setTimeout(resolve, 1000));
         
@@ -402,7 +335,7 @@ export default function AuthCallback() {
             }
             
             const urlObj = new URL(urlToParse);
-            // Check for Supabase token in URL (magic link flow)
+            // Check whether the OAuth callback established a Supabase session.
             const token = urlObj.searchParams.get('token') || 
                           urlObj.searchParams.get('access_token') || 
                           urlObj.searchParams.get('accessToken');
@@ -438,7 +371,7 @@ export default function AuthCallback() {
         }
         
         // After trying to parse URL, always check if session was created automatically
-        // (Supabase may have stored session from magic link click)
+        // Supabase may have restored the OAuth session asynchronously.
         if (isMounted) {
           const { data: { session: autoSession } } = await supabase.auth.getSession();
           if (autoSession) {
@@ -507,7 +440,7 @@ export default function AuthCallback() {
 
         // Give Supabase's asynchronous session detection (detectSessionInUrl)
         // one last chance to establish the session before giving up. This
-        // avoids redirecting to /login while the magic-link session is still
+        // avoids redirecting to /login while the OAuth session is still
         // being created.
         const settledSession = await Promise.race([
           sessionReady,

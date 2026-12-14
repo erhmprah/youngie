@@ -11,7 +11,6 @@ import { useThemeColor } from '@/hooks/use-theme-color';
 import { spacing, borderRadius, typography, shadows, sizes } from '@/constants/design-tokens';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { supabase } from '@/utils/supabase';
-import { auth as firebaseAuth } from '@/utils/firebase';
 import { authAPI } from '@/utils/api';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -188,110 +187,6 @@ export default function CompleteProfileScreen() {
 
   const proceedWithCompletion = async (birthYearNum: number) => {
     setIsLoading(true);
-
-    // Firebase path: if the user signed in with Firebase (Google/Apple/email
-    // link), create their MongoDB profile via the Firebase backend route.
-    const firebaseUser = firebaseAuth.currentUser;
-    if (firebaseUser) {
-      try {
-        const email = firebaseUser.email;
-        if (!email) {
-          Alert.alert('Error', 'Your account does not have an email address');
-          setIsLoading(false);
-          return;
-        }
-
-        const response = await authAPI.firebaseCompleteProfile({
-          firebaseUid: firebaseUser.uid,
-          email,
-          username,
-          birthYear: birthYearNum,
-          gender,
-          location,
-        });
-
-        if (response.data?.token) {
-          await AsyncStorage.setItem('authToken', response.data.token);
-        }
-        if (response.data?.sessionId) {
-          await AsyncStorage.setItem('sessionId', response.data.sessionId);
-        }
-
-        const backendUserData = response.data?.user;
-
-        if (backendUserData?.suspended) {
-          await AsyncStorage.multiRemove([
-            'authToken',
-            'sessionId',
-            'profileCompleted',
-            'pendingProfileCompletion',
-            'firebaseUid',
-            'userEmail',
-          ]);
-          try {
-            await firebaseAuth.signOut();
-          } catch (e) {
-            console.log('Firebase signOut error:', e);
-          }
-          Alert.alert(
-            'Not Authorized',
-            'You are not authorized to use this app.',
-            [{ text: 'OK', onPress: () => router.replace('/login') }]
-          );
-          setIsLoading(false);
-          return;
-        }
-
-        if (backendUserData) {
-          updateUser(backendUserData);
-        } else {
-          updateUser({
-            _id: firebaseUser.uid,
-            username,
-            email,
-            birthYear: birthYearNum,
-            gender,
-            location,
-          });
-        }
-
-        await AsyncStorage.setItem('profileCompleted', 'true');
-        await AsyncStorage.removeItem('pendingProfileCompletion');
-
-        Alert.alert(
-          'Welcome to Youngie!',
-          'Your profile has been created successfully.',
-          [{ text: 'Continue', onPress: () => router.replace('/(tabs)') }]
-        );
-      } catch (error: any) {
-        if (error?.response?.status === 403) {
-          await AsyncStorage.multiRemove([
-            'authToken',
-            'sessionId',
-            'profileCompleted',
-            'pendingProfileCompletion',
-            'firebaseUid',
-            'userEmail',
-          ]);
-          try {
-            await firebaseAuth.signOut();
-          } catch (e) {
-            console.log('Firebase signOut error:', e);
-          }
-          Alert.alert(
-            'Not Authorized',
-            error?.response?.data?.msg || 'You are not authorized to use this app.',
-            [{ text: 'OK', onPress: () => router.replace('/login') }]
-          );
-        } else {
-          const msg = error?.response?.data?.msg || error?.message || 'Something went wrong. Please try again.';
-          Alert.alert('Error', msg);
-        }
-      } finally {
-        setIsLoading(false);
-      }
-      return;
-    }
 
     let user: any = null;
     try {

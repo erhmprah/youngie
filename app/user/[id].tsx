@@ -184,7 +184,7 @@ export default function UserProfileScreen() {
       const total = data.total;
       if (page === 1) {
         setPosts(newPosts);
-        setLoadedPostMediaIds(new Set(newPosts.slice(0, 1).map((post: Post) => post._id)));
+        setLoadedPostMediaIds(new Set());
         postsLoadedForProfile.current = profileId;
         // Count comes from the posts collection (soft-delete aware) so the stat
         // always matches what the grid can actually load.
@@ -472,23 +472,19 @@ export default function UserProfileScreen() {
 
       if (bestId && bestOverlap > 0) {
         setPlayingPostId(bestId);
-        const visiblePostIndex = posts.findIndex(post => post._id === bestId);
-        const nextMediaIds = new Set(
-          visiblePostIndex >= 0
-            ? posts.slice(visiblePostIndex, visiblePostIndex + 2).map(post => post._id)
-            : [bestId]
-        );
+        const visibleMediaIds = new Set<string>([bestId]);
         setLoadedPostMediaIds(prev => {
           if (
-            prev.size === nextMediaIds.size &&
-            [...prev].every(postId => nextMediaIds.has(postId))
+            prev.size === visibleMediaIds.size &&
+            [...prev].every(postId => visibleMediaIds.has(postId))
           ) {
             return prev;
           }
-          return nextMediaIds;
+          return visibleMediaIds;
         });
       } else {
         setPlayingPostId(null);
+        setLoadedPostMediaIds(new Set());
       }
     }
 
@@ -593,7 +589,7 @@ export default function UserProfileScreen() {
               {/* Cover Photo */}
               <View style={styles.coverPhotoContainer}>
                 {profile.coverPhoto ? (
-                  <OptimizedStorageImage imagePath={profile.coverPhoto} transform={{ width: 1280, quality: 75 }} style={styles.coverPhoto} cachePolicy="memory-disk" contentFit="cover" />
+                  <OptimizedStorageImage imagePath={profile.coverPhoto} transform={{ width: 640, quality: 70 }} style={styles.coverPhoto} cachePolicy="memory-disk" contentFit="cover" />
                 ) : (
                   <LinearGradient colors={[primaryColor + '20', primaryColor + '10']} style={styles.coverPhotoPlaceholder} />
                 )}
@@ -780,7 +776,7 @@ export default function UserProfileScreen() {
                         onPress={() => { setSelectedImage(getImageUrl(photo.image) || null); setSelectedPhotoId(photo._id); }}
                         activeOpacity={0.8}
                       >
-                        <OptimizedStorageImage imagePath={photo.image} transform={{ width: 480, quality: 75 }} style={styles.albumImage} cachePolicy="memory-disk" contentFit="cover" />
+                        <OptimizedStorageImage imagePath={photo.image} transform={{ width: 320, quality: 70 }} style={styles.albumImage} cachePolicy="memory-disk" contentFit="cover" />
                       </TouchableOpacity>
                     ))
                   ) : (

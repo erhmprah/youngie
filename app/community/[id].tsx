@@ -502,7 +502,7 @@ export default function CommunityScreen() {
           >
             <IconSymbol name="message.fill" size={24} color={white} />
           </TouchableOpacity>
-          <OptimizedStorageImage imagePath={community.image} transform={{ width: 1280, quality: 75 }} style={styles.coverImage} cachePolicy="memory-disk" contentFit="cover" />
+          <OptimizedStorageImage imagePath={community.image} transform={{ width: 640, quality: 70 }} style={styles.coverImage} cachePolicy="memory-disk" contentFit="cover" />
           <View style={styles.headerOverlay} />
           <View style={styles.headerContent}>
             <ThemedText type="heading1" style={{ color: white }}>{community.name}</ThemedText>
@@ -866,11 +866,16 @@ const FeedListComponent: React.FC<FeedListProps> = ({
   }).current;
 
   const [playingFeedId, setPlayingFeedId] = useState<string | null>(null);
+  const [visibleFeedIds, setVisibleFeedIds] = useState<Set<string>>(() => new Set());
 
   const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken[] }) => {
-    if (viewableItems.length > 0) {
-      setPlayingFeedId(viewableItems[0].item._id);
-    }
+    const visibleIds = new Set(
+      viewableItems
+        .map(({ item }) => item?._id)
+        .filter((feedId): feedId is string => typeof feedId === 'string')
+    );
+    setVisibleFeedIds(visibleIds);
+    setPlayingFeedId(current => current && visibleIds.has(current) ? current : null);
   }, []);
 
   const renderItem = useCallback(
@@ -885,9 +890,11 @@ const FeedListComponent: React.FC<FeedListProps> = ({
         onUpdate={onUpdate}
         onFavorite={onFavorite}
         shouldPlay={item._id === playingFeedId}
+        shouldLoadMedia={visibleFeedIds.has(item._id)}
+        onRequestVideoPlayback={() => setPlayingFeedId(item._id)}
       />
     ),
-    [userId, communityId, onLike, onDelete, onReport, onUpdate, onFavorite, playingFeedId],
+    [userId, communityId, onLike, onDelete, onReport, onUpdate, onFavorite, playingFeedId, visibleFeedIds],
   );
 
   return (
