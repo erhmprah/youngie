@@ -25,6 +25,7 @@ export default function IncomingCallScreen() {
   useEffect(() => {
     if (!chatId) return;
     joinChat(chatId as string);
+    CallService.startIncomingRingtone();
 
     // Auto-decline after 60 seconds
     timeoutRef.current = setTimeout(() => {
@@ -37,6 +38,7 @@ export default function IncomingCallScreen() {
         clearTimeout(timeoutRef.current);
         timeoutRef.current = null;
       }
+      CallService.stopRinging();
       router.back();
     };
 
@@ -47,6 +49,7 @@ export default function IncomingCallScreen() {
         clearTimeout(timeoutRef.current);
         timeoutRef.current = null;
       }
+      CallService.stopRinging();
       offVoiceCallEnd();
     };
   }, [router, chatId]);
@@ -64,12 +67,12 @@ export default function IncomingCallScreen() {
     });
   };
 
-  const declineCall = () => {
+  function declineCall() {
     CallService.cancelIncomingCall();
     // Notify the caller that the call was declined
     socket?.emit('voice-call-end', { chatId });
     router.back();
-  };
+  }
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: primaryColor }]}>

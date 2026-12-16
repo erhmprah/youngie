@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { API_URL } from '@/utils/api';
@@ -73,12 +73,18 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Configure notification handling behavior
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
+  handleNotification: async notification => {
+    const isForegroundIncomingCall =
+      AppState.currentState === 'active' &&
+      notification.request.content.data?.type === 'incoming-call';
+
+    return {
+      shouldPlaySound: !isForegroundIncomingCall,
+      shouldSetBadge: !isForegroundIncomingCall,
+      shouldShowBanner: !isForegroundIncomingCall,
+      shouldShowList: !isForegroundIncomingCall,
+    };
+  },
 });
 
 export interface PushNotificationState {

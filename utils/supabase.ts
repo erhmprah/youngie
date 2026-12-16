@@ -182,7 +182,7 @@ export const handleOAuthCallback = async (url: string) => {
       return data.session;
     }
 
-    if (tokenHash && (otpType === 'magiclink' || otpType === 'signup')) {
+    if (tokenHash && (otpType === 'magiclink' || otpType === 'signup' || otpType === 'email')) {
       const { data, error } = await supabase.auth.verifyOtp({
         token_hash: tokenHash,
         type: otpType,
@@ -407,6 +407,11 @@ const sendMagicLink = async (
     if (error) throw error;
     return { data: { user: data.user }, error: null };
   } catch (error: any) {
+    console.warn('Supabase OTP request failed:', {
+      code: error?.code,
+      status: error?.status,
+      message: error?.message,
+    });
     const message = error?.message?.toLowerCase() || '';
     const isNetworkError =
       message === 'network request failed' ||

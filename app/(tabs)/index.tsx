@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { StyleSheet, View, FlatList, RefreshControl, TouchableOpacity, ActivityIndicator, Alert, ViewToken } from 'react-native';
+import { StyleSheet, View, FlatList, RefreshControl, TouchableOpacity, ActivityIndicator, Alert, ViewToken, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
-import { VideoView, useVideoPlayer, type VideoTrack } from 'expo-video';
+import { VideoView, useVideoPlayer, type VideoTrack, type VideoThumbnail } from 'expo-video';
+import { Image } from 'expo-image';
 
 import { ThemedView } from '@/components/themed-view';
 import { ThemedText } from '@/components/themed-text';
@@ -140,7 +141,7 @@ function CommunityFeedImage({ imagePath }: { imagePath: string | undefined }) {
     );
 }
 
-function CommunityFeedVideoPlayer({ uri, shouldPlay, videoWidth, videoHeight }: { uri: string | undefined; shouldPlay: boolean; videoWidth?: number; videoHeight?: number }) {
+function CommunityFeedVideoPlayer({ uri, shouldPlay, videoWidth, videoHeight, onRequestPlayback }: { uri: string | undefined; shouldPlay: boolean; videoWidth?: number; videoHeight?: number; onRequestPlayback: () => void }) {
     const player = useVideoPlayer(getVideoSource(uri), (videoPlayer) => {
         videoPlayer.loop = true;
         videoPlayer.muted = true;
@@ -148,6 +149,7 @@ function CommunityFeedVideoPlayer({ uri, shouldPlay, videoWidth, videoHeight }: 
     const [aspectRatio, setAspectRatio] = useState(() => videoWidth && videoHeight
         ? getCommunityFeedVideoAspectRatio(videoWidth, videoHeight)
         : getCommunityFeedVideoAspectRatio(player.videoTrack?.size.width || 0, player.videoTrack?.size.height || 0));
+    const [thumbnail, setThumbnail] = useState<VideoThumbnail | null>(null);
 
     const reportTrackSize = useCallback((track: VideoTrack | null) => {
         if (!track?.size.width || !track.size.height) return;
@@ -155,6 +157,21 @@ function CommunityFeedVideoPlayer({ uri, shouldPlay, videoWidth, videoHeight }: 
     }, [videoWidth, videoHeight]);
 
     useEffect(() => {
+        let isActive = true;
+        const generateThumbnail = async () => {
+            if (Platform.OS !== 'web') {
+                try {
+                    const [frame] = await player.generateThumbnailsAsync(0, { maxWidth: 720, maxHeight: 1280 });
+                    if (isActive && frame) {
+                        setThumbnail(frame);
+                        return;
+                    }
+                } catch {
+                    // Keep the play-icon fallback when this video cannot produce a frame.
+                }
+            }
+        };
+        void generateThumbnail();
         const subscription = player.addListener('videoTrackChange', ({ videoTrack }) => {
             reportTrackSize(videoTrack);
         });
@@ -165,6 +182,7 @@ function CommunityFeedVideoPlayer({ uri, shouldPlay, videoWidth, videoHeight }: 
             reportTrackSize(player.videoTrack ?? player.availableVideoTracks[0] ?? null);
         });
         return () => {
+            isActive = false;
             cancelAnimationFrame(initialTrackFrame);
             subscription.remove();
             sourceSubscription.remove();
@@ -183,15 +201,42 @@ function CommunityFeedVideoPlayer({ uri, shouldPlay, videoWidth, videoHeight }: 
     if (!uri) return null;
 
     return (
-        <View style={[styles.communityPostImageFrame, { aspectRatio }]}>
-            <VideoView
-                player={player}
-                style={styles.communityPostImage}
-                contentFit="cover"
-                nativeControls={false}
-                pointerEvents="none"
-            />
-        </View>
+        <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={(event) => {
+                event.stopPropagation();
+                onRequestPlayback();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Play video"
+            style={{ width: '100%', height: '100%' }}
+        >
+            <View style={[styles.communityPostImageFrame, { aspectRatio }]}>
+                {thumbnail ? (
+                    <Image source={thumbnail} style={StyleSheet.absoluteFill} contentFit="cover" />
+                ) : Platform.OS === 'web' ? (
+                    <VideoView
+                        player={player}
+                        style={styles.communityPostImage}
+                        contentFit="cover"
+                        nativeControls={false}
+                        pointerEvents="none"
+                    />
+                ) : null}
+                <VideoView
+                    player={player}
+                    style={styles.communityPostImage}
+                    contentFit="cover"
+                    nativeControls={false}
+                    pointerEvents="none"
+                />
+                {!shouldPlay && (
+                    <View style={styles.videoTapToPlay}>
+                        <Ionicons name="play-circle" size={64} color="white" />
+                    </View>
+                )}
+            </View>
+        </TouchableOpacity>
     );
 }
 
@@ -209,35 +254,7 @@ function CommunityFeedVideo({
     onRequestPlayback: () => void;
 }) {
     if (!uri) return null;
-    if (shouldPlay) {
-        return <CommunityFeedVideoPlayer uri={uri} shouldPlay videoWidth={videoWidth} videoHeight={videoHeight} />;
-    }
-
-    return (
-        <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={(event) => {
-                event.stopPropagation();
-                onRequestPlayback();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Play video"
-        >
-            <View
-                style={[
-                    styles.communityPostImageFrame,
-                    {
-                        aspectRatio: videoWidth && videoHeight
-                            ? getCommunityFeedVideoAspectRatio(videoWidth, videoHeight)
-                            : 1,
-                    },
-                    styles.videoTapToPlay,
-                ]}
-            >
-                <Ionicons name="play-circle" size={64} color="white" />
-            </View>
-        </TouchableOpacity>
-    );
+    return <CommunityFeedVideoPlayer uri={uri} shouldPlay={shouldPlay} videoWidth={videoWidth} videoHeight={videoHeight} onRequestPlayback={onRequestPlayback} />;
 }
 
 export default function FeedScreen() {
@@ -248,6 +265,7 @@ export default function FeedScreen() {
     const [posts, setPosts] = useState<Post[]>([]);
     const [stories, setStories] = useState<StoryGroup[]>([]);
     const [communityPosts, setCommunityPosts] = useState<CommunityFeedPost[]>([]);
+    const [activeFeedFilter, setActiveFeedFilter] = useState<'all' | 'people' | 'communities'>('all');
     const [isLoading, setIsLoading] = useState(true);
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [postsPage, setPostsPage] = useState(1);
@@ -1135,17 +1153,43 @@ const handleStoryPress = (userId: string) => {
                 </View>
             )}
             {renderHeader()}
+            <View style={[styles.feedFilter, { backgroundColor: surfaceColor, borderColor }]} accessibilityRole="tablist">
+                {([
+                    { key: 'all', label: 'For You' },
+                    { key: 'people', label: 'People' },
+                    { key: 'communities', label: 'Community' },
+                ] as const).map((filter) => {
+                    const selected = activeFeedFilter === filter.key;
+                    return (
+                        <TouchableOpacity
+                            key={filter.key}
+                            style={[styles.feedFilterOption, selected && { backgroundColor: primaryColor }]}
+                            onPress={() => {
+                                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                setActiveFeedFilter(filter.key);
+                            }}
+                            accessibilityRole="tab"
+                            accessibilityState={{ selected }}
+                        >
+                            <ThemedText style={[styles.feedFilterLabel, { color: selected ? white : lightTextColor }]}>
+                                {filter.label}
+                            </ThemedText>
+                        </TouchableOpacity>
+                    );
+                })}
+            </View>
         </>
     );
 
-    // Merge personal posts and community feed posts into a single chronological feed.
-    // Community posts only come from page 1, so when loading more we keep them at the top.
+    // Keep a combined chronological feed available alongside focused views.
     const feedItems = useMemo(() => {
-        const hasPersonalPosts = posts.length > 0;
+        const visiblePosts = activeFeedFilter === 'communities' ? [] : posts;
+        const visibleCommunityPosts = activeFeedFilter === 'people' ? [] : communityPosts;
+        const hasPersonalPosts = visiblePosts.length > 0;
         const merged: any[] = [];
         
-        communityPosts.forEach((p) => merged.push({ kind: 'community', data: p }));
-        posts.forEach((p) => merged.push({ kind: 'post', data: p }));
+        visibleCommunityPosts.forEach((p) => merged.push({ kind: 'community', data: p }));
+        visiblePosts.forEach((p) => merged.push({ kind: 'post', data: p }));
         
         if (merged.length > 0) {
             merged.sort((a, b) => {
@@ -1171,13 +1215,13 @@ const handleStoryPress = (userId: string) => {
             merged.splice(0, merged.length, ...withAds);
         }
         
-        if (!hasPersonalPosts && recommendedPosts.length > 0) {
+        if (activeFeedFilter !== 'communities' && !hasPersonalPosts && recommendedPosts.length > 0) {
             merged.push({ kind: 'recommended-header' });
             recommendedPosts.forEach((p) => merged.push({ kind: 'post', data: p, isRecommended: true }));
         }
         
         return merged;
-    }, [posts, communityPosts, recommendedPosts]);
+    }, [posts, communityPosts, recommendedPosts, activeFeedFilter]);
     useEffect(() => {
         feedItemsRef.current = feedItems;
     }, [feedItems]);
@@ -1295,7 +1339,7 @@ const handleStoryPress = (userId: string) => {
                             flatListRef.current?.scrollToIndex({ index: info.index, animated: true });
                         });
                     }}
-                    onEndReached={loadMorePosts}
+                    onEndReached={activeFeedFilter === 'communities' ? undefined : loadMorePosts}
                     onEndReachedThreshold={0.5}
                     ListFooterComponent={
                         isLoading ? (
@@ -1315,6 +1359,17 @@ const handleStoryPress = (userId: string) => {
                                 <SkeletonCard />
                                 <SkeletonCard />
                                 <SkeletonCard />
+                            </View>
+                        ) : !loadingRecommended ? (
+                            <View style={styles.feedEmptyState}>
+                                <ThemedText style={[styles.feedEmptyTitle, { color: textColor }]}>
+                                    {activeFeedFilter === 'communities' ? 'No community posts yet' : 'No posts to show'}
+                                </ThemedText>
+                                <ThemedText style={[styles.feedEmptySubtitle, { color: lightTextColor }]}>
+                                    {activeFeedFilter === 'communities'
+                                        ? 'Posts from your communities will appear here.'
+                                        : 'Check back soon for something new.'}
+                                </ThemedText>
                             </View>
                         ) : null
                     }
@@ -1435,6 +1490,41 @@ const styles = StyleSheet.create({
         borderRadius: borderRadius.xl,
         borderWidth: sizes.dividerWidth,
         ...shadows.sm,
+    },
+    feedFilter: {
+        flexDirection: 'row',
+        marginTop: spacing.sm,
+        marginBottom: spacing.md,
+        padding: spacing.xxs,
+        borderRadius: borderRadius.sm,
+        borderWidth: sizes.dividerWidth,
+    },
+    feedFilterOption: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: spacing.sm,
+        borderRadius: borderRadius.sm,
+    },
+    feedFilterLabel: {
+        fontFamily: typography.families.medium,
+        fontSize: typography.sizes.body2,
+    },
+    feedEmptyState: {
+        alignItems: 'center',
+        paddingHorizontal: spacing.lg,
+        paddingVertical: spacing.xl,
+    },
+    feedEmptyTitle: {
+        fontFamily: typography.families.semibold,
+        fontSize: typography.sizes.body1,
+        textAlign: 'center',
+    },
+    feedEmptySubtitle: {
+        marginTop: spacing.xs,
+        fontFamily: typography.families.regular,
+        fontSize: typography.sizes.caption,
+        textAlign: 'center',
     },
     storyItem: {
         alignItems: 'center',
@@ -1558,6 +1648,11 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
     },
     videoTapToPlay: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
         backgroundColor: 'rgba(0,0,0,0.12)',
         justifyContent: 'center',
         alignItems: 'center',

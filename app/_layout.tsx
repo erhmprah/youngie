@@ -86,6 +86,7 @@ function RootLayoutNav() {
   });
   const isAppReadyRef = useRef(false);
   const currentRouteName = useNavigationState((state) => state.routes[state.index]?.name);
+  const normalizedCurrentRouteName = currentRouteName?.replace(/^\/+/, '');
   const updateAlert = useUpdateAlert();
 
   // Initialize push notifications
@@ -346,7 +347,14 @@ function RootLayoutNav() {
   }, [router]);
 
   useEffect(() => {
-    if (isLoading || isCheckingSupabase) return;
+    let isActive = true;
+    const authFlowRoutes = ['auth/callback', 'complete-profile', 'reset-password'];
+
+    if (isLoading || isCheckingSupabase) {
+      return () => {
+        isActive = false;
+      };
+    }
 
     // Mark app as ready after initial navigation
     isAppReadyRef.current = true;
@@ -358,18 +366,27 @@ function RootLayoutNav() {
     // Force signed-in users to tabs regardless of notification state
     if (isSignedIn) {
       router.replace('/(tabs)');
-      return;
+      return () => {
+        isActive = false;
+      };
     }
 
-    // If there is a valid Supabase session (e.g. from a magic link / OAuth
-    // callback), let the auth callback screen finish the flow. Do NOT send the
-    // user back to login, otherwise the callback's redirect is overwritten.
+    // These screens must be allowed to finish processing a deep link even if
+    // the Supabase session has not been restored yet.
+    if (authFlowRoutes.includes(normalizedCurrentRouteName || '')) {
+      return () => {
+        isActive = false;
+      };
+    }
+
+    // Let valid Supabase sessions finish authentication instead of sending
+    // them back to login before the backend user/profile check completes.
     if (hasSupabaseSession) {
-      if (currentRouteName !== '/auth/callback') {
-        console.log('Supabase session present but not on callback - navigating to login');
-        router.replace('/login');
-      }
-      return;
+      console.log('Supabase session present outside auth flow - resuming callback');
+      router.replace('/auth/callback');
+      return () => {
+        isActive = false;
+      };
     }
 
     // Handle auth and reset-password links before redirecting to /login.
@@ -382,13 +399,14 @@ function RootLayoutNav() {
 
         // Stash the URL so the destination screen can read it.
         await AsyncStorage.setItem('pendingDeepLinkUrl', url);
+        if (!isActive) return true;
 
         if (isResetPassword) {
-          if (currentRouteName !== '/reset-password') {
+          if (normalizedCurrentRouteName !== 'reset-password') {
             router.replace('/reset-password');
           }
         } else {
-          if (currentRouteName !== '/auth/callback') {
+          if (normalizedCurrentRouteName !== 'auth/callback') {
             router.replace('/auth/callback');
           }
         }
@@ -401,13 +419,18 @@ function RootLayoutNav() {
 
     (async () => {
       const initialUrl = await Linking.getInitialURL();
+      if (!isActive) return;
       const deepLinkHandled = await handleDeepLink(initialUrl);
-      if (deepLinkHandled) return;
+      if (!isActive || deepLinkHandled) return;
 
       // Not signed in - go to login
       router.replace('/login');
     })();
-  }, [isLoading, isCheckingSupabase, isSignedIn, hasSupabaseSession, router, currentRouteName]);
+
+    return () => {
+      isActive = false;
+    };
+  }, [isLoading, isCheckingSupabase, isSignedIn, hasSupabaseSession, router, normalizedCurrentRouteName]);
 
   // Warm start: URL delivered while app is running
   useEffect(() => {
@@ -421,11 +444,11 @@ function RootLayoutNav() {
         await AsyncStorage.setItem('pendingDeepLinkUrl', event.url);
 
         if (isResetPassword) {
-          if (currentRouteName !== '/reset-password') {
+          if (normalizedCurrentRouteName !== 'reset-password') {
             router.replace('/reset-password');
           }
         } else {
-          if (currentRouteName !== '/auth/callback') {
+          if (normalizedCurrentRouteName !== 'auth/callback') {
             router.replace('/auth/callback');
           }
         }
@@ -437,7 +460,7 @@ function RootLayoutNav() {
     return () => {
       subscription.remove();
     };
-  }, [isLoading, isCheckingSupabase, fontsLoaded, router, currentRouteName]);
+  }, [isLoading, isCheckingSupabase, fontsLoaded, router, normalizedCurrentRouteName]);
 
   // Ensure the Android notification channels used by server-pushed
   // notifications exist as early as possible. The backend sends pushes with

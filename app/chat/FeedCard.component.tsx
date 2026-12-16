@@ -16,10 +16,11 @@ import { getRelativeTime } from '@/utils/helpers';
 import { getSocket } from '@/utils/socket';
 import { getVideoSource } from '@/utils/video-source';
 import { Ionicons } from '@expo/vector-icons';
-import { VideoView, useVideoPlayer, type VideoTrack } from 'expo-video';
+import { Image } from 'expo-image';
+import { VideoView, useVideoPlayer, type VideoThumbnail, type VideoTrack } from 'expo-video';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Animated, Dimensions, FlatList, StyleSheet, TouchableOpacity, View, ViewToken } from 'react-native';
+import { Alert, Animated, Dimensions, FlatList, Platform, StyleSheet, TouchableOpacity, View, ViewToken } from 'react-native';
 
 interface FeedPost {
     _id: string;
@@ -73,65 +74,6 @@ interface FeedCardProps {
 const viewabilityConfig = { itemVisiblePercentThreshold: 50 };
 const FEED_VIDEO_HEIGHT_SCALE = 0.7;
 
-function InlineVideo({ uri, shouldPlay, style, onAspectRatioChange }: { uri: string; shouldPlay?: boolean; style: any; onAspectRatioChange?: (width: number, height: number) => void }) {
-    const player = useVideoPlayer(getVideoSource(uri), (p) => {
-        p.loop = true;
-        p.muted = true;
-    });
-
-    useEffect(() => {
-        let isActive = true;
-        let hasOrientedSize = false;
-        const reportDisplaySize = async (fallbackTrack: VideoTrack | null) => {
-            if (hasOrientedSize) return;
-            try {
-                const [thumbnail] = await player.generateThumbnailsAsync(0, { maxWidth: 720, maxHeight: 1280 });
-                if (isActive && thumbnail?.width && thumbnail.height) {
-                    hasOrientedSize = true;
-                    onAspectRatioChange?.(thumbnail.width, thumbnail.height);
-                    return;
-                }
-            } catch {
-                // If thumbnail extraction fails (e.g. unsupported source), use track dimensions below.
-            }
-            if (isActive && !hasOrientedSize && fallbackTrack?.size.width && fallbackTrack.size.height) {
-                onAspectRatioChange?.(fallbackTrack.size.width, fallbackTrack.size.height);
-            }
-        };
-        const initialTrack = player.videoTrack ?? player.availableVideoTracks[0] ?? null;
-        void reportDisplaySize(initialTrack);
-        const subscription = player.addListener('videoTrackChange', ({ videoTrack }) => {
-            void reportDisplaySize(videoTrack);
-        });
-        const sourceSubscription = player.addListener('sourceLoad', ({ availableVideoTracks }) => {
-            void reportDisplaySize(player.videoTrack ?? availableVideoTracks[0] ?? null);
-        });
-        return () => {
-            isActive = false;
-            subscription.remove();
-            sourceSubscription.remove();
-        };
-    }, [player, onAspectRatioChange]);
-
-    useEffect(() => {
-        if (shouldPlay) {
-            player.replay();
-            player.play();
-        } else {
-            player.pause();
-        }
-    }, [player, shouldPlay]);
-    return (
-        <VideoView
-            player={player}
-            style={style}
-            nativeControls={false}
-            contentFit="cover"
-            pointerEvents="none"
-        />
-    );
-}
-
 function FeedInlineVideo({
     uri,
     shouldPlay,
@@ -148,6 +90,57 @@ function FeedInlineVideo({
     onAspectRatioChange?: (width: number, height: number) => void;
 }) {
     const [started, setStarted] = useState(false);
+    const [thumbnail, setThumbnail] = useState<VideoThumbnail | null>(null);
+    const player = useVideoPlayer(getVideoSource(uri), (videoPlayer) => {
+        videoPlayer.loop = true;
+        videoPlayer.muted = true;
+    });
+
+    useEffect(() => {
+        let isActive = true;
+        let hasOrientedSize = false;
+        const reportDisplaySize = async (fallbackTrack: VideoTrack | null) => {
+            if (hasOrientedSize) return;
+            if (Platform.OS !== 'web') {
+                try {
+                    const [frame] = await player.generateThumbnailsAsync(0, { maxWidth: 720, maxHeight: 1280 });
+                    if (isActive && frame?.width && frame.height) {
+                        hasOrientedSize = true;
+                        setThumbnail(frame);
+                        onAspectRatioChange?.(frame.width, frame.height);
+                        return;
+                    }
+                } catch {
+                    // Keep the play-icon fallback when this video cannot produce a frame.
+                }
+            }
+            if (isActive && !hasOrientedSize && fallbackTrack?.size.width && fallbackTrack.size.height) {
+                hasOrientedSize = true;
+                onAspectRatioChange?.(fallbackTrack.size.width, fallbackTrack.size.height);
+            }
+        };
+        void reportDisplaySize(player.videoTrack ?? player.availableVideoTracks[0] ?? null);
+        const trackSubscription = player.addListener('videoTrackChange', ({ videoTrack }) => {
+            void reportDisplaySize(videoTrack);
+        });
+        const sourceSubscription = player.addListener('sourceLoad', ({ availableVideoTracks }) => {
+            void reportDisplaySize(player.videoTrack ?? availableVideoTracks[0] ?? null);
+        });
+        return () => {
+            isActive = false;
+            trackSubscription.remove();
+            sourceSubscription.remove();
+        };
+    }, [player, onAspectRatioChange]);
+
+    useEffect(() => {
+        if (started && (shouldPlay ?? true)) {
+            player.replay();
+            player.play();
+        } else {
+            player.pause();
+        }
+    }, [player, shouldPlay, started]);
 
     if (!started) {
         return (
@@ -161,20 +154,58 @@ function FeedInlineVideo({
                 accessibilityRole="button"
                 accessibilityLabel="Play video"
             >
-                <Ionicons name="play-circle" size={64} color="white" />
+                {thumbnail ? (
+                    <Image source={thumbnail} style={StyleSheet.absoluteFill} contentFit="cover" />
+                ) : Platform.OS === 'web' ? (
+                    <VideoView
+                        player={player}
+                        style={{
+                            position: 'absolute',
+                            top: 0,
+                            right: 0,
+                            bottom: 0,
+                            left: 0,
+                        }}
+                        nativeControls={false}
+                        contentFit="cover"
+                        pointerEvents="none"
+                    />
+                ) : null}
+                <View style={styles.videoPlayButton}>
+                    <Ionicons name="play" size={24} color="white" />
+                </View>
             </TouchableOpacity>
         );
     }
 
     return (
         <TouchableOpacity activeOpacity={0.9} onPress={onOpen} style={style}>
-            <InlineVideo
-                uri={uri}
-                shouldPlay={shouldPlay ?? true}
+            <VideoView
+                player={player}
                 style={style}
-                onAspectRatioChange={onAspectRatioChange}
+                nativeControls={false}
+                contentFit="cover"
+                pointerEvents="none"
             />
         </TouchableOpacity>
+    );
+}
+
+function FeedMediaPlaceholder({
+    width,
+    aspectRatio,
+    borderRadius,
+    icon,
+}: {
+    width: number;
+    aspectRatio: number;
+    borderRadius: number;
+    icon: 'image-outline' | 'images-outline' | 'play-circle-outline';
+}) {
+    return (
+        <View style={[styles.mediaPlaceholder, { width, aspectRatio, borderRadius }]}>
+            <Ionicons name={icon} size={34} color="#737373" />
+        </View>
     );
 }
 
@@ -697,7 +728,12 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
                         maxToRenderPerBatch={1}
                         windowSize={3}
                         style={{ width: contentWidth }}
-                    /> : <View style={{ width: contentWidth, aspectRatio: mediaAspectRatio }} />}
+                    /> : <FeedMediaPlaceholder
+                        width={contentWidth}
+                        aspectRatio={mediaAspectRatio}
+                        borderRadius={mediaBorderRadius}
+                        icon={post.media[0]?.type === 'video' ? 'play-circle-outline' : 'images-outline'}
+                    />}
                     {(post.media?.length || 0) > 1 && (
                         <>
                             <View style={styles.imageCounter}>
@@ -735,7 +771,7 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
                             maxToRenderPerBatch={1}
                             windowSize={3}
                             style={{ width: contentWidth }}
-                            /> : <View style={{ width: contentWidth, aspectRatio: mediaAspectRatio }} />}
+                            /> : <FeedMediaPlaceholder width={contentWidth} aspectRatio={mediaAspectRatio} borderRadius={mediaBorderRadius} icon="images-outline" />}
                         {post.images.length > 1 && (
                             <>
                                 <View style={styles.imageCounter}>
@@ -758,7 +794,7 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
                         />
                     </TouchableOpacity>
                     ) : (
-                        <View style={[styles.mediaFrame, { width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius }]} />
+                        <FeedMediaPlaceholder width={contentWidth} aspectRatio={mediaAspectRatio} borderRadius={mediaBorderRadius} icon="image-outline" />
                     )
                 )                 : post.video ? (
                     shouldLoadMedia ? <FeedInlineVideo
@@ -769,7 +805,7 @@ export const FeedCard = React.memo(({ post: initialPost, currentUserId, onDelete
                             onOpen={() => handleMediaTap(post.video || '', 'video')}
                             onAspectRatioChange={updateMediaAspectRatio}
                         />
-                    : <View style={[styles.mediaFrame, { width: contentWidth, aspectRatio: mediaAspectRatio, borderRadius: mediaBorderRadius }]} />
+                    : <FeedMediaPlaceholder width={contentWidth} aspectRatio={mediaAspectRatio} borderRadius={mediaBorderRadius} icon="play-circle-outline" />
                 ) : null}
             </View>
 
@@ -959,6 +995,11 @@ const styles = StyleSheet.create({
         borderRadius: borderRadius.lg,
         backgroundColor: '#E0E0E0',
     },
+    mediaPlaceholder: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#E0E0E0',
+    },
     mediaSlide: {
         width: '100%',
         height: '100%',
@@ -996,9 +1037,17 @@ const styles = StyleSheet.create({
         borderWidth: 2,
     },
     videoTapToPlay: {
-        backgroundColor: 'rgba(0,0,0,0.12)',
+        overflow: 'hidden',
         justifyContent: 'center',
         alignItems: 'center',
+    },
+    videoPlayButton: {
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(0,0,0,0.62)',
     },
     imageCounter: {
         position: 'absolute',

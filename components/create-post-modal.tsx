@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Modal, StyleSheet, View, TextInput, TouchableOpacity, ActivityIndicator, Alert, Image, FlatList, ScrollView } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system/legacy';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedView } from './themed-view';
@@ -279,13 +278,15 @@ export function CreatePostModal({ visible, onClose, onPost, initialAnonymous = f
                     videoWidth = medium.width;
                     videoHeight = medium.height;
                     const compressedVideoUri = await compressVideoForUpload(medium.uri);
-                    const base64 = await FileSystem.readAsStringAsync(compressedVideoUri, { encoding: 'base64' });
                     const filename = `post-video-${Date.now()}.mp4`;
-                    const uploadResponse = await postAPI.uploadPostVideoBase64({
-                        videoData: `data:video/mp4;base64,${base64}`,
-                        filename
-                    });
-                    videoUrl = uploadResponse.videoUrl;
+                    const formData = new FormData();
+                    formData.append('video', {
+                        uri: compressedVideoUri,
+                        name: filename,
+                        type: 'video/mp4',
+                    } as any);
+                    const uploadResponse = await postAPI.uploadPostVideo(formData);
+                    videoUrl = uploadResponse.data.videoUrl;
                 }
             }
 
@@ -315,9 +316,13 @@ export function CreatePostModal({ visible, onClose, onPost, initialAnonymous = f
             setShowPoll(false);
             setPollOptions(['', '']);
             setSelectedCategory(undefined);
-         } catch (error) {
+         } catch (error: any) {
              console.error('Error creating post:', error);
-             CustomAlert.error('Error', 'Failed to create post. Please try again.');
+             const message =
+                 error?.response?.data?.msg ||
+                 error?.message ||
+                 'Failed to create post. Please try again.';
+             CustomAlert.error('Error', message);
          } finally {
              setIsLoading(false);
          }
@@ -327,14 +332,26 @@ export function CreatePostModal({ visible, onClose, onPost, initialAnonymous = f
         <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={onClose}>
             <ThemedView style={[styles.container, { backgroundColor }]} safe>
                 <View style={[styles.header, { borderBottomColor: borderColor }]}>
-                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onClose(); }} style={styles.headerButton}>
-                        <ThemedText style={{ color: lightTextColor }}>Cancel</ThemedText>
+                    <TouchableOpacity
+                        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onClose(); }}
+                        style={styles.headerButton}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close new post"
+                    >
+                        <Ionicons name="close" size={22} color={textColor} />
                     </TouchableOpacity>
-                    <ThemedText style={[styles.headerTitle, { color: textColor }]}>New Post</ThemedText>
+                    <View style={styles.headerTitleGroup}>
+                        <ThemedText style={[styles.headerTitle, { color: textColor }]}>Create post</ThemedText>
+                        <ThemedText style={[styles.headerSubtitle, { color: lightTextColor }]}>Share something with your community</ThemedText>
+                    </View>
                     <TouchableOpacity 
                         onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); handlePost(); }} 
                         disabled={isLoading || (!content && media.length === 0)}
-                        style={[styles.postButton, { backgroundColor: (content || media.length > 0) ? primaryColor : surfaceColor }]}
+                        style={[
+                            styles.postButton,
+                            { backgroundColor: (content || media.length > 0) ? primaryColor : surfaceColor },
+                            !(content || media.length > 0) && styles.postButtonDisabled,
+                        ]}
                     >
                         {isLoading ? (
                             <ActivityIndicator color={white} size="small" />
@@ -344,49 +361,64 @@ export function CreatePostModal({ visible, onClose, onPost, initialAnonymous = f
                     </TouchableOpacity>
                 </View>
 
-                <ScrollView style={styles.content} keyboardShouldPersistTaps="handled">
+                <ScrollView
+                    style={styles.content}
+                    contentContainerStyle={styles.contentContainer}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                >
                     <View style={styles.userInfo}>
-                        {isAnonymous ? (
-                            <Image source={{ uri: 'https://i.pravatar.cc/150?u=anon' }} style={styles.avatar} />
-                        ) : user?.profilePhoto ? (
-                            <OptimizedStorageImage
-                                imagePath={user.profilePhoto}
-                                transform={{ width: 96, height: 96, quality: 65, resize: 'cover' }}
-                                style={styles.avatar}
-                                cachePolicy="memory-disk"
-                                contentFit="cover"
-                            />
-                        ) : (
-                            <View style={[styles.avatar, { backgroundColor: surfaceColor }]}><Ionicons name="person" size={20} color={lightTextColor} /></View>
-                        )}
+                        <View style={[styles.avatarFrame, { borderColor: primaryColor + '70', backgroundColor: surfaceColor }]}>
+                            {isAnonymous ? (
+                                <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: primaryColor + '18' }]}>
+                                    <Ionicons name="glasses-outline" size={22} color={primaryColor} />
+                                </View>
+                            ) : user?.profilePhoto ? (
+                                <OptimizedStorageImage
+                                    imagePath={user.profilePhoto}
+                                    transform={{ width: 96, height: 96, quality: 65, resize: 'cover' }}
+                                    style={styles.avatar}
+                                    cachePolicy="memory-disk"
+                                    contentFit="cover"
+                                />
+                            ) : (
+                                <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: primaryColor + '18' }]}>
+                                    <ThemedText style={[styles.avatarInitials, { color: primaryColor }]}>
+                                        {user?.username?.slice(0, 1).toUpperCase() || <Ionicons name="person" size={20} color={primaryColor} />}
+                                    </ThemedText>
+                                </View>
+                            )}
+                        </View>
                         <View style={styles.userDetails}>
-                            <ThemedText style={{ fontWeight: typography.weights.semibold, color: textColor }}>
+                            <ThemedText style={[styles.usernameText, { color: textColor }]}>
                                 {isAnonymous ? 'Anonymous' : user?.username}
                             </ThemedText>
                             <TouchableOpacity 
                                 onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setIsPublic(!isPublic); }}
-                                style={[styles.audienceSelector, { backgroundColor: surfaceColor }]}
+                                style={[styles.audienceSelector, { backgroundColor, borderColor }]}
                             >
-                                <Ionicons name={isPublic ? "globe" : "people"} size={12} color={lightTextColor} />
-                                <ThemedText style={{ color: lightTextColor, fontSize: typography.sizes.caption }}>
+                                <Ionicons name={isPublic ? "globe" : "people"} size={13} color={primaryColor} />
+                                <ThemedText style={{ color: textColor, fontSize: typography.sizes.caption }}>
                                     {isPublic ? 'Public' : 'Friends'}
                                 </ThemedText>
                                 <Ionicons name="chevron-down" size={12} color={lightTextColor} />
                             </TouchableOpacity>
                         </View>
                     </View>
-                    <TextInput
-                        style={[styles.input, { color: textColor }]}
-                        placeholder="What's on your mind?"
-                        placeholderTextColor={lightTextColor}
-                        value={content}
-                        onChangeText={setContent}
-                        multiline
-                        textAlignVertical="top"
-                    />
+                    <View style={[styles.composerInputCard, { backgroundColor: surfaceColor, borderColor }]}>
+                        <TextInput
+                            style={[styles.input, { color: textColor }]}
+                            placeholder="What's on your mind?"
+                            placeholderTextColor={lightTextColor}
+                            value={content}
+                            onChangeText={setContent}
+                            multiline
+                            textAlignVertical="top"
+                        />
+                    </View>
                     
                     {showPoll && (
-                        <View style={styles.pollContainer}>
+                        <View style={[styles.pollContainer, { backgroundColor: surfaceColor, borderColor }]}>
                             <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm}}>
                                 <ThemedText style={{fontWeight: 'bold'}}>Poll Options</ThemedText>
                                 <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setShowPoll(false); }}>
@@ -396,7 +428,7 @@ export function CreatePostModal({ visible, onClose, onPost, initialAnonymous = f
                             {pollOptions.map((option, index) => (
                                 <TextInput
                                     key={index}
-                                    style={[styles.input, styles.pollInput, { color: textColor, borderColor: '#E0E0E0' }]}
+                                    style={[styles.input, styles.pollInput, { color: textColor, backgroundColor, borderColor }]}
                                     placeholder={`Option ${index + 1}`}
                                     placeholderTextColor={lightTextColor}
                                     value={option}
@@ -460,41 +492,51 @@ export function CreatePostModal({ visible, onClose, onPost, initialAnonymous = f
                                             setMedia(prev => prev.filter((_, i) => i !== index));
                                         }}
                                     >
-                                        <Ionicons name="close-circle" size={24} color="white" />
+                                        <Ionicons name="close-circle" size={28} color="white" />
                                     </TouchableOpacity>
                                 </View>
                             ))}
                         </ScrollView>
                     )}
-                </ScrollView>
 
-                <View style={styles.mediaActions}>
-                    <MediaPickerButton
-                        onMediaSelected={handleMediaSelected}
-                        icon="camera"
-                        size={22}
-                        showAudioOption={false}
-                    />
+                <View style={[styles.mediaActions, { borderTopColor: borderColor }]}>
+                    <View style={styles.mediaActionsLabel}>
+                        <View style={[styles.mediaActionIcon, { backgroundColor: primaryColor + '18' }]}>
+                            <Ionicons name="images-outline" size={19} color={primaryColor} />
+                        </View>
+                        <View>
+                            <ThemedText style={[styles.mediaActionsTitle, { color: textColor }]}>Add to your post</ThemedText>
+                            <ThemedText style={[styles.mediaActionsHint, { color: lightTextColor }]}>Photos and videos</ThemedText>
+                        </View>
+                    </View>
+                    <View style={[styles.mediaPickerButton, { backgroundColor: surfaceColor, borderColor }]}>
+                        <MediaPickerButton
+                            onMediaSelected={handleMediaSelected}
+                            icon="add"
+                            size={23}
+                            showAudioOption={false}
+                        />
+                    </View>
                 </View>
 
-                <View style={styles.optionsRow}>
-                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setIsAnonymous(!isAnonymous); }} style={[styles.optionPill, { backgroundColor: isAnonymous ? primaryColor + '20' : surfaceColor }]}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optionsRow}>
+                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setIsAnonymous(!isAnonymous); }} style={[styles.optionPill, { backgroundColor: isAnonymous ? primaryColor + '20' : surfaceColor, borderColor: isAnonymous ? primaryColor + '70' : borderColor }]}>
                         <Ionicons name={isAnonymous ? "glasses" : "eye-off"} size={16} color={primaryColor} />
-                        <ThemedText style={{ color: primaryColor, fontSize: typography.sizes.caption }}>{isAnonymous ? 'Anonymous' : 'Normal'}</ThemedText>
+                        <ThemedText style={{ color: textColor, fontSize: typography.sizes.caption }}>{isAnonymous ? 'Anonymous' : 'Identity'}</ThemedText>
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setCommentsDisabled(!commentsDisabled); }} style={[styles.optionPill, { backgroundColor: commentsDisabled ? primaryColor + '20' : surfaceColor }]}>
+                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setCommentsDisabled(!commentsDisabled); }} style={[styles.optionPill, { backgroundColor: commentsDisabled ? primaryColor + '20' : surfaceColor, borderColor: commentsDisabled ? primaryColor + '70' : borderColor }]}>
                         <Ionicons name={commentsDisabled ? "chatbox-ellipses-outline" : "chatbox-ellipses"} size={16} color={primaryColor} />
-                        <ThemedText style={{ color: primaryColor, fontSize: typography.sizes.caption }}>{commentsDisabled ? 'Off' : 'On'}</ThemedText>
+                        <ThemedText style={{ color: textColor, fontSize: typography.sizes.caption }}>{commentsDisabled ? 'Comments off' : 'Comments on'}</ThemedText>
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setShowTagModal(true); }} style={styles.optionPill}>
+                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setShowTagModal(true); }} style={[styles.optionPill, { backgroundColor: surfaceColor, borderColor }]}>
                         <Ionicons name="person-add" size={16} color={primaryColor} />
-                        <ThemedText style={{ color: primaryColor, fontSize: typography.sizes.caption }}>Tag</ThemedText>
+                        <ThemedText style={{ color: textColor, fontSize: typography.sizes.caption }}>Tag people</ThemedText>
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setShowPoll(!showPoll); }} style={[styles.optionPill, { backgroundColor: showPoll ? primaryColor + '20' : surfaceColor }]}>
+                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setShowPoll(!showPoll); }} style={[styles.optionPill, { backgroundColor: showPoll ? primaryColor + '20' : surfaceColor, borderColor: showPoll ? primaryColor + '70' : borderColor }]}>
                         <Ionicons name="stats-chart" size={16} color={primaryColor} />
-                        <ThemedText style={{ color: primaryColor, fontSize: typography.sizes.caption }}>Poll</ThemedText>
+                        <ThemedText style={{ color: textColor, fontSize: typography.sizes.caption }}>Poll</ThemedText>
                     </TouchableOpacity>
-                </View>
+                </ScrollView>
 
                 {/* Category Selection */}
                 <View style={styles.categorySection}>
@@ -521,6 +563,7 @@ export function CreatePostModal({ visible, onClose, onPost, initialAnonymous = f
                         ))}
                     </ScrollView>
                 </View>
+                </ScrollView>
 
                 {/* Tag Modal */}
                 <Modal visible={showTagModal} animationType="slide" transparent={true} onRequestClose={() => setShowTagModal(false)}>
@@ -623,77 +666,136 @@ const styles = StyleSheet.create({
     },
     header: {
         flexDirection: 'row',
-        justifyContent: 'space-between',
         alignItems: 'center',
         paddingHorizontal: spacing.md,
-        paddingVertical: spacing.md,
+        paddingVertical: spacing.sm,
+        minHeight: 68,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        gap: spacing.sm,
     },
     headerButton: {
-        padding: spacing.xs,
+        width: 76,
+        height: 40,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingLeft: spacing.sm,
+    },
+    headerTitleGroup: {
+        flex: 1,
+        alignItems: 'center',
     },
     headerTitle: {
-        fontSize: typography.sizes.title,
+        fontSize: typography.sizes.body1,
         fontWeight: typography.weights.semibold,
+    },
+    headerSubtitle: {
+        fontSize: typography.sizes.tiny,
+        marginTop: 1,
     },
     postButton: {
         paddingHorizontal: spacing.lg,
         paddingVertical: spacing.sm,
-        borderRadius: borderRadius.xl,
-        minWidth: 64,
+        borderRadius: borderRadius.full,
+        minWidth: 76,
+        minHeight: 38,
         alignItems: 'center',
+        justifyContent: 'center',
+    },
+    postButtonDisabled: {
+        opacity: 0.55,
     },
     content: {
         flex: 1,
+    },
+    contentContainer: {
         paddingHorizontal: spacing.lg,
+        paddingTop: spacing.lg,
+        paddingBottom: spacing.xl,
     },
     userInfo: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: spacing.lg,
+        marginBottom: spacing.md,
     },
     avatar: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
+        width: 46,
+        height: 46,
+        borderRadius: borderRadius.full,
+    },
+    avatarFrame: {
+        width: 52,
+        height: 52,
+        borderRadius: borderRadius.full,
+        borderWidth: 1.5,
+        alignItems: 'center',
+        justifyContent: 'center',
         marginRight: spacing.md,
+        overflow: 'hidden',
+    },
+    avatarFallback: {
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    avatarInitials: {
+        fontSize: typography.sizes.body1,
+        fontWeight: typography.weights.bold,
     },
     userDetails: {
-        gap: spacing.xs,
+        gap: spacing.xxs,
+    },
+    usernameText: {
+        fontWeight: typography.weights.semibold,
+        fontSize: typography.sizes.body2,
     },
     audienceSelector: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: spacing.xs,
         paddingHorizontal: spacing.sm,
-        paddingVertical: spacing.xs,
-        borderRadius: borderRadius.md,
+        paddingVertical: spacing.xxs,
+        borderRadius: borderRadius.full,
+        borderWidth: StyleSheet.hairlineWidth,
+        alignSelf: 'flex-start',
+    },
+    composerInputCard: {
+        minHeight: 150,
+        borderRadius: borderRadius.lg,
+        borderWidth: StyleSheet.hairlineWidth,
+        paddingHorizontal: spacing.md,
+        paddingVertical: spacing.sm,
     },
     input: {
         fontSize: typography.sizes.body1,
-        minHeight: 120,
+        minHeight: 128,
         textAlignVertical: 'top',
-        lineHeight: 24,
+        lineHeight: 25,
+        padding: 0,
     },
     pollContainer: {
         marginTop: spacing.lg,
         padding: spacing.md,
-        backgroundColor: 'rgba(0,0,0,0.03)',
         borderRadius: borderRadius.lg,
-        borderWidth: 1,
-        borderColor: '#D1D1D6',
+        borderWidth: StyleSheet.hairlineWidth,
     },
     pollInput: {
         minHeight: 44,
         marginBottom: spacing.sm,
         paddingHorizontal: spacing.md,
+        paddingVertical: spacing.sm,
+        borderRadius: borderRadius.md,
+        borderWidth: StyleSheet.hairlineWidth,
     },
     mediaItem: {
-        width: 180,
-        height: 180,
+        width: 240,
+        height: 220,
         marginRight: spacing.sm,
+        borderRadius: borderRadius.lg,
+        overflow: 'hidden',
     },
     mediaPreviewContainer: {
         marginTop: spacing.lg,
+        marginHorizontal: -spacing.lg,
+        paddingHorizontal: spacing.lg,
     },
     previewImage: {
         width: '100%',
@@ -704,6 +806,12 @@ const styles = StyleSheet.create({
         position: 'absolute',
         top: spacing.sm,
         right: spacing.sm,
+        width: 32,
+        height: 32,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: borderRadius.full,
+        backgroundColor: 'rgba(0,0,0,0.48)',
     },
     previewVideo: {
         width: '100%',
@@ -713,7 +821,6 @@ const styles = StyleSheet.create({
     },
     optionsRow: {
         flexDirection: 'row',
-        paddingHorizontal: spacing.lg,
         paddingVertical: spacing.md,
         gap: spacing.sm,
     },
@@ -723,13 +830,44 @@ const styles = StyleSheet.create({
         gap: spacing.xs,
         paddingHorizontal: spacing.md,
         paddingVertical: spacing.sm,
-        borderRadius: borderRadius.round,
-        backgroundColor: '#F2F2F7',
+        borderRadius: borderRadius.full,
+        borderWidth: StyleSheet.hairlineWidth,
     },
     mediaActions: {
         flexDirection: 'row',
-        paddingHorizontal: spacing.lg,
-        paddingBottom: spacing.lg,
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingTop: spacing.md,
+        paddingBottom: spacing.xs,
+        borderTopWidth: StyleSheet.hairlineWidth,
+    },
+    mediaActionsLabel: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.md,
+    },
+    mediaActionIcon: {
+        width: 38,
+        height: 38,
+        borderRadius: borderRadius.md,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    mediaActionsTitle: {
+        fontSize: typography.sizes.body2,
+        fontWeight: typography.weights.semibold,
+    },
+    mediaActionsHint: {
+        fontSize: typography.sizes.caption,
+        marginTop: 2,
+    },
+    mediaPickerButton: {
+        width: 42,
+        height: 42,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: borderRadius.full,
+        borderWidth: StyleSheet.hairlineWidth,
     },
     modalOverlay: {
         flex: 1,
@@ -804,10 +942,11 @@ const styles = StyleSheet.create({
         borderRadius: borderRadius.round,
     },
     categorySection: {
-        padding: spacing.lg,
+        paddingTop: spacing.md,
+        paddingBottom: spacing.lg,
     },
     categoryList: {
-        paddingHorizontal: spacing.lg,
+        paddingRight: spacing.lg,
         gap: spacing.md,
     },
     catPill: {
@@ -815,7 +954,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingHorizontal: spacing.lg,
         paddingVertical: spacing.sm,
-        borderRadius: borderRadius.round,
+        borderRadius: borderRadius.full,
         gap: spacing.sm,
         borderWidth: 1,
     },

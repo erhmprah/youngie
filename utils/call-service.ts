@@ -1,5 +1,6 @@
-import { Platform } from 'react-native';
+import { AppState, NativeModules, Platform } from 'react-native';
 import { router } from 'expo-router';
+import InCallManager from 'react-native-incall-manager';
 
 // Conditionally import expo-notifications
 let Notifications: any = null;
@@ -54,6 +55,37 @@ class CallService {
     }
   }
 
+  startIncomingRingtone = () => {
+    if (!NativeModules.InCallManager) return;
+
+    try {
+      InCallManager.startRingtone('_DEFAULT_', 0, 'default', 60);
+    } catch (error) {
+      console.error('[CallService] Failed to start incoming ringtone:', error);
+    }
+  };
+
+  startOutgoingRingback = () => {
+    if (!NativeModules.InCallManager) return;
+
+    try {
+      InCallManager.startRingback('_DEFAULT_');
+    } catch (error) {
+      console.error('[CallService] Failed to start outgoing ringback:', error);
+    }
+  };
+
+  stopRinging = () => {
+    if (!NativeModules.InCallManager) return;
+
+    try {
+      InCallManager.stopRingtone();
+      InCallManager.stopRingback();
+    } catch (error) {
+      console.error('[CallService] Failed to stop call ringing:', error);
+    }
+  };
+
   displayIncomingCall = async (uuid: string, handle: string, localizedCallerName?: string, chatId?: string, caller?: any, offer?: any) => {
     this.currentCallId = uuid;
     this.currentChatId = chatId || null;
@@ -64,6 +96,8 @@ class CallService {
       console.warn('[CallService] Notifications not available, cannot display incoming call');
       return;
     }
+
+    if (AppState.currentState === 'active') return;
 
       try {
         const notificationId = await Notifications.scheduleNotificationAsync({
@@ -109,6 +143,8 @@ class CallService {
   };
 
   cancelIncomingCall = async () => {
+    this.stopRinging();
+
     if (this.scheduledNotificationId && Notifications) {
       try {
         await Notifications.cancelScheduledNotificationAsync(this.scheduledNotificationId);
@@ -121,6 +157,7 @@ class CallService {
 
   onEndCall = (data: any) => {
     const { callUUID } = data;
+    this.stopRinging();
     this.currentCallId = null;
     this.currentChatId = null;
     this.currentCaller = null;

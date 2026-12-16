@@ -2,9 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Alert, NativeModules, Platform, PermissionsAndroid } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { RTCPeerConnection, RTCIceCandidate, RTCSessionDescription, mediaDevices } from 'react-native-webrtc';
+import { MediaStream, MediaStreamTrack, RTCPeerConnection, RTCSessionDescription, mediaDevices } from 'react-native-webrtc';
 import { setAudioModeAsync } from 'expo-audio';
-import { getSocket, joinChat, sendVoiceCallOffer, sendVoiceCallAnswer, sendVoiceCallIceCandidate, sendVoiceCallEnd, sendCallLog, onVoiceCallAnswer, onVoiceCallIceCandidate, onVoiceCallEnd, offVoiceCallAnswer, offVoiceCallIceCandidate, offVoiceCallEnd } from '@/utils/socket';
+import { joinChat, sendVoiceCallOffer, sendVoiceCallAnswer, sendVoiceCallEnd, sendCallLog, onVoiceCallAnswer, onVoiceCallEnd, offVoiceCallAnswer, offVoiceCallEnd } from '@/utils/socket';
 import InCallManager from 'react-native-incall-manager';
 import { useAuth } from '@/contexts/AuthContext';
 import { IconSymbol } from '@/components/ui/icon-symbol';
@@ -12,9 +12,34 @@ import { ThemedView } from '@/components/themed-view';
 import { ThemedText } from '@/components/themed-text';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import { chatAPI } from '@/utils/api';
-import { spacing, borderRadius, typography } from '@/constants/design-tokens';
+import { spacing, typography } from '@/constants/design-tokens';
 import CallService from '@/utils/call-service';
 import { OptimizedStorageImage } from '@/components/optimized-storage-image';
+
+async function waitForIceGathering(peerConnection: RTCPeerConnection): Promise<void> {
+  if (peerConnection.iceGatheringState === 'complete') return;
+
+  await new Promise<void>((resolve, reject) => {
+    let timeout: ReturnType<typeof setTimeout>;
+    const cleanup = () => {
+      clearTimeout(timeout);
+      peerConnection.onicegatheringstatechange = null;
+    };
+    const onStateChange = () => {
+      if (peerConnection.iceGatheringState !== 'complete') return;
+      cleanup();
+      resolve();
+    };
+
+    peerConnection.onicegatheringstatechange = onStateChange;
+    timeout = setTimeout(() => {
+      peerConnection.onicegatheringstatechange = null;
+      reject(new Error('Timed out gathering call connection candidates.'));
+    }, 15000);
+
+    onStateChange();
+  });
+}
 
 export default function VoiceCallScreen() {
   const { chatId, name, image, offer: offerString } = useLocalSearchParams();
@@ -28,7 +53,6 @@ export default function VoiceCallScreen() {
   const [callDuration, setCallDuration] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeaker, setIsSpeaker] = useState(false);
-  const socket = getSocket();
   const answerProcessedRef = useRef(false);
   const callTimeoutRef = useRef<number | null>(null);
   const inCallManagerStarted = useRef(false);
@@ -87,17 +111,6 @@ export default function VoiceCallScreen() {
   useEffect(() => {
     const handleCallStart = async () => {
         try {
-            if (NativeModules.InCallManager && InCallManager && typeof InCallManager.start === 'function') {
-                InCallManager.start({ media: 'audio' });
-                InCallManager.setKeepScreenOn(true);
-                InCallManager.setForceSpeakerphoneOn(false);
-                inCallManagerStarted.current = true;
-            } else {
-            }
-        } catch (error) {
-        }
-
-        try {
             // Fetch TURN credentials dynamically
             let iceServers = [
                 { urls: 'stun:stun.l.google.com:19302' },
@@ -126,28 +139,46 @@ export default function VoiceCallScreen() {
             await setAudioModeAsync({
               allowsRecording: true,
               playsInSilentMode: true,
-              interruptionMode: 'mixWithOthers',
+              interruptionMode: 'doNotMix',
               shouldPlayInBackground: true,
             });
+
+            if (NativeModules.InCallManager && typeof InCallManager?.start === 'function') {
+                InCallManager.start({ media: 'audio' });
+                InCallManager.setKeepScreenOn(true);
+                InCallManager.setForceSpeakerphoneOn(false);
+                inCallManagerStarted.current = true;
+            }
 
             const pc = new RTCPeerConnection({ iceServers });
             pcRef.current = pc;
 
+            pc.oniceconnectionstatechange = () => {
+                const state = pc.iceConnectionState;
+                console.log('[VoiceCall] ICE connection state:', state);
+                if (state === 'connected' || state === 'completed') {
+                    callConnectedRef.current = true;
+                    setCallStatus('In call');
+                } else if (state === 'failed') {
+                    setCallStatus('Connection failed');
+                    hangUp('failed');
+                }
+            };
             const stream = await mediaDevices.getUserMedia({ audio: true, video: false });
             localStreamRef.current = stream;
             setLocalStream(stream);
-            stream.getTracks().forEach(track => pc.addTrack(track, stream));
+            stream.getAudioTracks().forEach(track => {
+                if (!track.enabled) track.enabled = true;
+                pc.addTrack(track, stream);
+            });
 
-            // @ts-ignore
-            pc.onicecandidate = (event) => {
-                if (event.candidate) {
-                    sendVoiceCallIceCandidate(chatId as string, event.candidate);
-                }
-            };
-
-            // @ts-ignore
-            pc.ontrack = (event) => {
-                setRemoteStream(event.streams[0]);
+            pc.ontrack = (event: { streams: MediaStream[]; track: MediaStreamTrack | null }) => {
+                const remote = event.streams?.[0] || new MediaStream(event.track ? [event.track] : []);
+                remote.getAudioTracks().forEach((track: MediaStreamTrack) => {
+                    if (!track.enabled) track.enabled = true;
+                });
+                setRemoteStream(remote);
+                console.log('[VoiceCall] Remote audio track received:', remote.getAudioTracks().length);
             };
 
             joinChat(chatId as string);
@@ -159,24 +190,31 @@ export default function VoiceCallScreen() {
                 
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
-                 sendVoiceCallAnswer(chatId as string, answer);
-                 callConnectedRef.current = true;
-                 setCallStatus('In call');
+                await waitForIceGathering(pc);
+                const gatheredAnswer = pc.localDescription?.toJSON();
+                if (!gatheredAnswer) throw new Error('Could not create the call answer.');
+                sendVoiceCallAnswer(chatId as string, gatheredAnswer);
+                setCallStatus('Connecting...');
 
             } else { // Caller
-                setCallStatus('Ringing...');
+                setCallStatus('Preparing call...');
                 const offer = await pc.createOffer();
                 await pc.setLocalDescription(offer);
+                await waitForIceGathering(pc);
+                const gatheredOffer = pc.localDescription?.toJSON();
+                if (!gatheredOffer) throw new Error('Could not create the call offer.');
 
-                sendVoiceCallOffer(chatId as string, offer, {
+                sendVoiceCallOffer(chatId as string, gatheredOffer, {
                     _id: user?._id,
                     username: user?.username,
                     profilePhoto: user?.profilePhoto
                 });
+                setCallStatus('Ringing...');
+                CallService.startOutgoingRingback();
 
-                 // Set timeout for missed call
-                callTimeoutRef.current = setTimeout(async () => {
-                    if (callStatus === 'Ringing...') {
+                // End unanswered calls and their ringback after one minute.
+                callTimeoutRef.current = setTimeout(() => {
+                    if (!callConnectedRef.current) {
                         hangUp('missed');
                     }
                 }, 60000) as unknown as number;
@@ -190,15 +228,8 @@ export default function VoiceCallScreen() {
     
     handleCallStart();
 
-    const onIceCandidate = ({ candidate }: { candidate: any }) => {
-        if (pcRef.current) {
-            pcRef.current.addIceCandidate(new RTCIceCandidate(candidate));
-        }
-    };
-
     const onEnd = () => hangUp('ended');
 
-    onVoiceCallIceCandidate(onIceCandidate);
     onVoiceCallEnd(onEnd);
 
     if (!offerString) { // Only caller listens for answers
@@ -209,11 +240,17 @@ export default function VoiceCallScreen() {
                     clearTimeout(callTimeoutRef.current);
                     callTimeoutRef.current = null;
                 }
+                CallService.stopRinging();
                 try {
                  await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer));
-                 callConnectedRef.current = true;
-                 setCallStatus('In call');
+                 setCallStatus('Connecting...');
+                 if (pcRef.current.iceConnectionState === 'connected' || pcRef.current.iceConnectionState === 'completed') {
+                   callConnectedRef.current = true;
+                   setCallStatus('In call');
+                 }
                 } catch (error) {
+                 console.error('Failed to connect voice call:', error);
+                 hangUp('failed');
                 }
             }
         };
@@ -221,8 +258,8 @@ export default function VoiceCallScreen() {
     }
 
     return () => {
+      CallService.stopRinging();
       offVoiceCallAnswer();
-      offVoiceCallIceCandidate();
       offVoiceCallEnd();
 
       try {
@@ -245,7 +282,8 @@ export default function VoiceCallScreen() {
     };
   }, []);
 
-  const hangUp = (status = 'ended') => {
+  function hangUp(status = 'ended') {
+    CallService.stopRinging();
     setCallStatus(`Call ${status}`);
 
     if (callTimeoutRef.current) {
@@ -300,7 +338,7 @@ export default function VoiceCallScreen() {
     if(router.canGoBack()) {
         router.back();
     }
-  };
+  }
 
   const toggleMute = () => {
     if (localStream) {

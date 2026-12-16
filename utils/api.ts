@@ -450,7 +450,7 @@ api.interceptors.response.use(
 // Create a separate instance for file uploads with longer timeout
 const uploadAPI: AxiosInstance = axios.create({
   baseURL: API_URL,
-  timeout: 30000, // 30 seconds for file uploads
+  timeout: 180000,
 });
 
 // Retry logic for upload requests (including 429 handling)
