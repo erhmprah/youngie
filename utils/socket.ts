@@ -128,20 +128,20 @@ export const sendTypingStop = (chatId: string) => {
 
 
 // Event Emitters for voice calls
-export const sendVoiceCallOffer = (chatId: string, offer: any, caller: any) => {
-  socket?.emit('voice-call-offer', { chatId, offer, caller });
+export const sendVoiceCallOffer = (chatId: string, offer: any, caller: any, callId?: string) => {
+  socket?.emit('voice-call-offer', { chatId, offer, caller, callId });
 };
 
-export const sendVoiceCallAnswer = (chatId: string, answer: any) => {
-  socket?.emit('voice-call-answer', { chatId, answer });
+export const sendVoiceCallAnswer = (chatId: string, answer: any, callId?: string) => {
+  socket?.emit('voice-call-answer', { chatId, answer, callId });
 };
 
-export const sendVoiceCallIceCandidate = (chatId: string, candidate: any) => {
-  socket?.emit('voice-call-ice-candidate', { chatId, candidate });
+export const sendVoiceCallIceCandidate = (chatId: string, candidate: any, callId?: string) => {
+  socket?.emit('voice-call-ice-candidate', { chatId, candidate, callId });
 };
 
-export const sendVoiceCallEnd = (chatId: string) => {
-  socket?.emit('voice-call-end', { chatId });
+export const sendVoiceCallEnd = (chatId: string, callId?: string) => {
+  socket?.emit('voice-call-end', { chatId, callId });
 };
 
 // Event Listeners (subscribers)
@@ -211,7 +211,7 @@ export const offPostDeleted = () => {
 };
 
 // Voice call event listeners
-export const onVoiceCallOffer = (callback: (data: { offer: any; caller: any; chatId: string }) => void) => {
+export const onVoiceCallOffer = (callback: (data: { offer: any; caller: any; chatId: string; callId?: string }) => void) => {
   socket?.on('voice-call-offer', callback);
 };
 
@@ -219,7 +219,7 @@ export const offVoiceCallOffer = () => {
   socket?.off('voice-call-offer');
 };
 
-export const onVoiceCallAnswer = (callback: (data: { answer: any }) => void) => {
+export const onVoiceCallAnswer = (callback: (data: { answer: any; callId?: string }) => void) => {
   socket?.on('voice-call-answer', callback);
 };
 
@@ -227,7 +227,7 @@ export const offVoiceCallAnswer = () => {
   socket?.off('voice-call-answer');
 };
 
-export const onVoiceCallIceCandidate = (callback: (data: { candidate: any }) => void) => {
+export const onVoiceCallIceCandidate = (callback: (data: { candidate: any; callId?: string }) => void) => {
   socket?.on('voice-call-ice-candidate', callback);
 };
 
@@ -235,10 +235,14 @@ export const offVoiceCallIceCandidate = () => {
   socket?.off('voice-call-ice-candidate');
 };
 
-export const onVoiceCallEnd = (callback: () => void) => {
+export const onVoiceCallEnd = (callback: (data?: { callId?: string }) => void) => {
   socket?.on('voice-call-end', callback);
 };
 
-export const offVoiceCallEnd = () => {
-  socket?.off('voice-call-end');
+export const offVoiceCallEnd = (callback?: (data?: { callId?: string }) => void) => {
+  if (callback) {
+    socket?.off('voice-call-end', callback);
+  } else {
+    socket?.off('voice-call-end');
+  }
 };

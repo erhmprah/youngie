@@ -51,7 +51,7 @@ export function ChatTabIcon({ color }: ChatTabIconProps) {
         lastFetchTimeRef.current = now;
 
         try {
-            const response = await cachedChatAPI.getUnreadCount();
+            const response = await cachedChatAPI.getUnreadCount(force);
             if (response?.data?.count !== undefined) {
                 setUnreadChatCount(response.data.count);
             }
@@ -87,7 +87,7 @@ export function ChatTabIcon({ color }: ChatTabIconProps) {
         fetchUnreadCount(true);
 
         // Poll every 60 seconds (reduced from 30s to reduce rate limiting)
-        const interval = setInterval(() => fetchUnreadCount(), 60000);
+        const interval = setInterval(() => fetchUnreadCount(true), 60000);
 
         // Refresh when socket events indicate changes (debounced)
         const socket = getSocket();

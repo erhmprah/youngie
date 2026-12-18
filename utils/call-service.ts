@@ -1,6 +1,11 @@
-import { AppState, NativeModules, Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { router } from 'expo-router';
 import InCallManager from 'react-native-incall-manager';
+
+export const INCOMING_CALL_CATEGORY = 'incoming-call';
+export const INCOMING_CALL_CHANNEL_ID = 'incoming-calls-v2';
+export const ACCEPT_INCOMING_CALL_ACTION = 'accept-incoming-call';
+export const DECLINE_INCOMING_CALL_ACTION = 'decline-incoming-call';
 
 // Conditionally import expo-notifications
 let Notifications: any = null;
@@ -17,6 +22,8 @@ class CallService {
   private currentCaller: any = null;
   private currentOffer: any = null;
   private scheduledNotificationId: string | null = null;
+  private ringtoneStarted = false;
+  private ringbackStarted = false;
 
   constructor() {
     this.setup();
@@ -38,7 +45,7 @@ class CallService {
 
       // Set up notification channel for Android
       if (Platform.OS === 'android') {
-        await Notifications.setNotificationChannelAsync('incoming-calls', {
+        await Notifications.setNotificationChannelAsync(INCOMING_CALL_CHANNEL_ID, {
           name: 'Incoming Calls',
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 250, 250, 250],
@@ -49,6 +56,19 @@ class CallService {
         });
       }
 
+      await Notifications.setNotificationCategoryAsync(INCOMING_CALL_CATEGORY, [
+        {
+          identifier: ACCEPT_INCOMING_CALL_ACTION,
+          buttonTitle: 'Accept',
+          options: { opensAppToForeground: true },
+        },
+        {
+          identifier: DECLINE_INCOMING_CALL_ACTION,
+          buttonTitle: 'Decline',
+          options: { opensAppToForeground: true, isDestructive: true },
+        },
+      ]);
+
       console.log('[CallService] Notification-based call service setup completed');
     } catch (error) {
       console.error('CallService setup error:', error);
@@ -56,33 +76,42 @@ class CallService {
   }
 
   startIncomingRingtone = () => {
-    if (!NativeModules.InCallManager) return;
+    if (this.ringtoneStarted) return;
 
     try {
       InCallManager.startRingtone('_DEFAULT_', 0, 'default', 60);
+      this.ringtoneStarted = true;
     } catch (error) {
       console.error('[CallService] Failed to start incoming ringtone:', error);
     }
   };
 
   startOutgoingRingback = () => {
-    if (!NativeModules.InCallManager) return;
+    if (this.ringbackStarted) return;
 
     try {
       InCallManager.startRingback('_DEFAULT_');
+      this.ringbackStarted = true;
     } catch (error) {
       console.error('[CallService] Failed to start outgoing ringback:', error);
     }
   };
 
   stopRinging = () => {
-    if (!NativeModules.InCallManager) return;
-
     try {
       InCallManager.stopRingtone();
+    } catch (error) {
+      console.error('[CallService] Failed to stop incoming ringtone:', error);
+    } finally {
+      this.ringtoneStarted = false;
+    }
+
+    try {
       InCallManager.stopRingback();
     } catch (error) {
-      console.error('[CallService] Failed to stop call ringing:', error);
+      console.error('[CallService] Failed to stop outgoing ringback:', error);
+    } finally {
+      this.ringbackStarted = false;
     }
   };
 
@@ -104,6 +133,7 @@ class CallService {
           content: {
             title: `Incoming call from ${localizedCallerName || 'User'}`,
             body: 'Tap to answer the call',
+            categoryIdentifier: INCOMING_CALL_CATEGORY,
             data: {
               callId: uuid,
               chatId: this.currentChatId,
@@ -115,7 +145,7 @@ class CallService {
             priority: Notifications.AndroidNotificationPriority.MAX,
             sticky: true,
           },
-          trigger: null, // Show immediately
+          trigger: { channelId: INCOMING_CALL_CHANNEL_ID },
         });
         this.scheduledNotificationId = notificationId;
 
@@ -148,6 +178,7 @@ class CallService {
     if (this.scheduledNotificationId && Notifications) {
       try {
         await Notifications.cancelScheduledNotificationAsync(this.scheduledNotificationId);
+        await Notifications.dismissNotificationAsync?.(this.scheduledNotificationId);
         this.scheduledNotificationId = null;
       } catch (error) {
         console.error('Error canceling incoming call notification:', error);
@@ -164,6 +195,7 @@ class CallService {
     this.currentOffer = null;
     if (this.scheduledNotificationId && Notifications) {
       Notifications.cancelScheduledNotificationAsync(this.scheduledNotificationId).catch(() => {});
+      Notifications.dismissNotificationAsync?.(this.scheduledNotificationId).catch(() => {});
       this.scheduledNotificationId = null;
     }
   };

@@ -24,7 +24,11 @@ import { NetworkProvider, useNetwork } from '@/contexts/NetworkContext';
 import { ThemeProvider as AppThemeProvider, useTheme } from '@/contexts/ThemeContext';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import { usePushNotifications } from '@/hooks/usePushNotifications';
-import CallService from '@/utils/call-service';
+import CallService, {
+  ACCEPT_INCOMING_CALL_ACTION,
+  DECLINE_INCOMING_CALL_ACTION,
+  INCOMING_CALL_CHANNEL_ID,
+} from '@/utils/call-service';
 import { getErrorLog, setupGlobalErrorHandlers } from '@/utils/global-error-handler';
 import { disconnectSocket, getSocket, initSocket, offVoiceCallEnd, offVoiceCallOffer, onVoiceCallEnd, onVoiceCallOffer } from '@/utils/socket';
 import { supabase } from '@/utils/supabase';
@@ -132,32 +136,63 @@ function RootLayoutNav() {
   // Shared handler so the same navigation logic runs whether the app was
   // foregrounded (notification response listener) or launched cold from a
   // killed state (useLastNotificationResponse).
-  const handleNotificationNavigation = (data: NotificationData | undefined) => {
+  const handleNotificationNavigation = (
+    data: NotificationData | undefined,
+    actionIdentifier?: string,
+    notificationIdentifier?: string
+  ) => {
     if (!data) return;
 
     const notificationType = data.type;
 
           switch (notificationType) {
             case 'incoming-call':
-              const isCallActive = CallService.isCallActive(data.callId);
-              if (isCallActive) {
-                const caller = data.caller || {};
-                const offer = data.offer
-                  ? (typeof data.offer === 'string' ? data.offer : JSON.stringify(data.offer))
+              if (!data.chatId) break;
+              CallService.cancelIncomingCall();
+              if (notificationIdentifier && Notifications?.dismissNotificationAsync) {
+                Notifications.dismissNotificationAsync(notificationIdentifier).catch(() => {});
+              }
+              if (actionIdentifier === DECLINE_INCOMING_CALL_ACTION) {
+                const socket = getSocket() || (user?._id ? initSocket(user._id) : null);
+                socket?.emit('reject-incoming-call', { chatId: data.chatId, callId: data.callId });
+                break;
+              }
+
+              const caller = data.caller || {};
+              const offer = typeof data.offer === 'string'
+                ? data.offer
+                : data.offer
+                  ? JSON.stringify(data.offer)
                   : undefined;
+              const shouldAcceptCall =
+                actionIdentifier === ACCEPT_INCOMING_CALL_ACTION ||
+                CallService.isCallActive(data.callId);
+
+              if (shouldAcceptCall && offer) {
                 router.push({
                   pathname: '/chat/voice-call',
                   params: {
-                    chatId: data.chatId || '',
+                    chatId: data.chatId,
                     name: caller.username || 'User',
                     image: caller.profilePhoto,
                     offer,
+                    callId: data.callId,
                   }
                 });
-              } else if (data.chatId) {
+              } else if (offer) {
+                router.push({
+                  pathname: '/chat/incoming-call',
+                  params: {
+                    chatId: data.chatId,
+                    caller: JSON.stringify(caller),
+                    offer,
+                    callId: data.callId,
+                  }
+                });
+              } else {
                 router.push({
                   pathname: '/chat/[id]',
-                  params: { id: data.chatId as string }
+                  params: { id: data.chatId }
                 });
               }
               break;
@@ -245,7 +280,11 @@ function RootLayoutNav() {
     if (!isSignedIn) return;
     coldStartHandledRef.current = true;
     const data = lastNotificationResponse?.notification?.request?.content?.data as NotificationData | undefined;
-    handleNotificationNavigation(data);
+    handleNotificationNavigation(
+      data,
+      lastNotificationResponse.actionIdentifier,
+      lastNotificationResponse.notification?.request?.identifier
+    );
   }, [lastNotificationResponse, isSignedIn]);
 
   useEffect(() => {
@@ -264,7 +303,11 @@ function RootLayoutNav() {
 
         notificationResponseSubscription = Notifications.addNotificationResponseReceivedListener((response: any) => {
           const data = response?.notification?.request?.content?.data as NotificationData | undefined;
-          handleNotificationNavigation(data);
+          handleNotificationNavigation(
+            data,
+            response?.actionIdentifier,
+            response?.notification?.request?.identifier
+          );
           Notifications.setNotificationBadgeAsync?.(0).catch(() => {});
         });
       }
@@ -273,12 +316,14 @@ function RootLayoutNav() {
     if (isSignedIn && user?._id) {
       const socket = initSocket(user._id);
 
-      onVoiceCallEnd(() => {
-        CallService.onEndCall({ callUUID: (CallService as any).currentCallId });
+      onVoiceCallEnd((data) => {
+        const currentCallId = (CallService as any).currentCallId as string | null;
+        if (data?.callId && currentCallId && data.callId !== currentCallId) return;
+        CallService.onEndCall({ callUUID: currentCallId });
       });
 
-      onVoiceCallOffer(({ offer, caller, chatId }) => {
-        const uuid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+      onVoiceCallOffer(({ offer, caller, chatId, callId }) => {
+        const uuid = callId || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
           let r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);
           return v.toString(16);
         });
@@ -292,6 +337,7 @@ function RootLayoutNav() {
               offer: JSON.stringify(offer),
               caller: JSON.stringify(caller),
               chatId: chatId,
+              callId: uuid,
             },
           });
         }
@@ -466,7 +512,7 @@ function RootLayoutNav() {
   // notifications exist as early as possible. The backend sends pushes with
   // channelId 'default'; if that channel is missing, Android silently drops
   // those notifications (chats, tags, likes, follows). Calls use a separate
-  // 'incoming-calls' channel created by CallService, which is why they still
+  // 'incoming-calls-v2' channel created by CallService, which is why they still
   // appeared — so a missing 'default' channel perfectly explains "calls work
   // but other notifications don't". Creating it here (ungated by login) makes
   // sure it's present before any push arrives.
@@ -480,7 +526,7 @@ function RootLayoutNav() {
       sound: null,
       showBadge: true,
     }).catch((e: any) => console.warn('Failed to create default channel:', e));
-    Notifications.setNotificationChannelAsync('incoming-calls', {
+    Notifications.setNotificationChannelAsync(INCOMING_CALL_CHANNEL_ID, {
       name: 'Incoming Calls',
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
@@ -488,7 +534,7 @@ function RootLayoutNav() {
       sound: 'ringtone.mp3',
       showBadge: true,
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-    }).catch((e: any) => console.warn('Failed to create incoming-calls channel:', e));
+    }).catch((e: any) => console.warn('Failed to create incoming-calls-v2 channel:', e));
   }, []);
 
   // Handle push notification registration on login

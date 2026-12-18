@@ -14,7 +14,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { chatAPI, getImageUrl } from '@/utils/api';
 import { toUserCopy } from '@/utils/error-messages';
 import { cachedChatAPI } from '@/utils/cachedApi';
-import { getSocket, joinChat, leaveChat, sendMessage, sendTypingStart, sendTypingStop, onMessageReceived, offMessageReceived, onMessagesRead, offMessagesRead, onUserTyping, offUserTyping, onUserStopTyping, offUserStopTyping } from '@/utils/socket';
+import { getSocket, joinChat, leaveChat, sendTypingStart, sendTypingStop, onMessageReceived, offMessageReceived, onMessagesRead, offMessagesRead, onUserTyping, offUserTyping, onUserStopTyping, offUserStopTyping } from '@/utils/socket';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { ChatSettingsModal } from '@/components/chat-settings-modal';
 import { MediaPreviewModal } from '@/components/media-preview-modal';
@@ -40,10 +40,11 @@ interface Message {
    readBy?: string[];
     replyTo?: {
       _id: string;
-      sender: {
-        username: string;
+      sender?: {
+        username?: string;
       };
-      content: string;
+      content?: string;
+      isAnonymous?: boolean;
       attachment?: {
         fileName: string;
         url: string;
@@ -83,6 +84,7 @@ interface Chat {
    messages: Message[];
    relatedCommunity?: any;
    isGroupChat?: boolean;
+   admin?: string | { toString: () => string };
 }
 
 const InlineVideoPreview = ({ 
@@ -388,7 +390,9 @@ export default function ChatScreen() {
     const handleMessageDeleted = (data: { messageId: string; chatId: string }) => {
       if (data.chatId === id) {
         setMessages(prevMessages => prevMessages.map(msg =>
-          msg._id === data.messageId ? { ...msg, content: 'Message deleted', isDeleted: true } : msg
+          msg._id === data.messageId
+            ? { ...msg, content: 'Message deleted', attachment: undefined, replyTo: undefined, isDeleted: true }
+            : msg
         ));
       }
     };
@@ -435,6 +439,7 @@ export default function ChatScreen() {
 
     if (socket) {
       socket.on('user_status_change', handleStatusChange);
+      socket.on('messageDeleted', handleMessageDeleted);
     }
 
     return () => {
@@ -444,6 +449,7 @@ export default function ChatScreen() {
       offUserStopTyping();
       if (socket) {
         socket.off('user_status_change', handleStatusChange);
+        socket.off('messageDeleted', handleMessageDeleted);
       }
       leaveChat(id as string);
 
@@ -529,15 +535,17 @@ export default function ChatScreen() {
       };
 
       // Send via REST API
-      await cachedChatAPI.sendMessage(id as string, messageData);
-
-      // Emit via socket
-      sendMessage(id as string, user!._id, message.content, message.replyTo?._id, message.isAnonymous, message.attachment);
-
-      // Mark as sent
-      setMessages(prevMessages => prevMessages.map(msg =>
-        msg._id === message._id ? { ...msg, isSending: false } : msg
-      ));
+      const response = await cachedChatAPI.sendMessage(id as string, messageData);
+      const persistedMessage = response.data as Message;
+      setMessages(prevMessages => {
+        const alreadyAdded = prevMessages.some(msg => msg._id === persistedMessage._id);
+        if (alreadyAdded) {
+          return prevMessages.filter(msg => msg._id !== message._id);
+        }
+        return prevMessages.map(msg =>
+          msg._id === message._id ? persistedMessage : msg
+        );
+      });
     } catch (error) {
       setMessages(prevMessages => prevMessages.map(msg =>
         msg._id === message._id ? { ...msg, isSending: false, sendError: true } : msg
@@ -672,15 +680,17 @@ export default function ChatScreen() {
 
     try {
       // Send via REST API for persistence
-      await cachedChatAPI.sendMessage(id as string, messageData);
-
-      // Also emit via socket for real-time updates to other users
-      sendMessage(id as string, user._id, currentMessageContent, currentReplyTo?._id, messageData.isAnonymous, attachmentData, tempId);
-
-      // Mark as sent successfully and clear input
-      setMessages(prevMessages => prevMessages.map(msg =>
-        msg._id === tempId ? { ...msg, isSending: false } : msg
-      ));
+      const response = await cachedChatAPI.sendMessage(id as string, messageData);
+      const persistedMessage = response.data as Message;
+      setMessages(prevMessages => {
+        const alreadyAdded = prevMessages.some(msg => msg._id === persistedMessage._id);
+        if (alreadyAdded) {
+          return prevMessages.filter(msg => msg._id !== tempId);
+        }
+        return prevMessages.map(msg =>
+          msg._id === tempId ? persistedMessage : msg
+        );
+      });
       setUploadProgress(0);
       setIsUploading(false);
     } catch (error) {
@@ -717,34 +727,24 @@ export default function ChatScreen() {
   const handleDelete = async (message: Message, deleteType: 'me' | 'everyone' = 'me') => {
     try {
       await chatAPI.deleteMessage(id as string, message._id, deleteType);
-      setMessages(prevMessages => prevMessages.map(msg =>
-        msg._id === message._id ? { ...msg, content: 'Message deleted', isDeleted: true } : msg
-      ));
+      if (deleteType === 'me') {
+        setMessages(prevMessages => prevMessages.filter(msg => msg._id !== message._id));
+      } else {
+        setMessages(prevMessages => prevMessages.map(msg =>
+          msg._id === message._id
+            ? { ...msg, content: 'Message deleted', attachment: undefined, replyTo: undefined, isDeleted: true }
+            : msg
+        ));
+      }
     } catch (error) {
-      setMessages(prevMessages => prevMessages.map(msg =>
-        msg._id === message._id ? { ...msg, content: 'Message deleted', isDeleted: true } : msg
-      ));
+      console.error('Failed to delete message:', error);
+      Alert.alert('Delete failed', 'The message could not be deleted. Please try again.');
     }
   };
 
   const showDeleteOptions = (message: Message) => {
-    const isSent = message.sender._id === user?._id;
-    const otherParticipant = chat?.participants?.find((p: any) => p._id !== user?._id);
-    const isRead = otherParticipant && message.readBy?.some((id: string) => id === otherParticipant._id);
-
-    if (isSent) {
-      const canDeleteForEveryone = !isRead;
-      if (canDeleteForEveryone) {
-        setDeleteMessageData(message);
-        setShowDeleteConfirmModal(true);
-      } else {
-        setDeleteMessageData(message);
-        setShowDeleteConfirmModal(true);
-      }
-    } else {
-      setDeleteMessageData(message);
-      setShowDeleteConfirmModal(true);
-    }
+    setDeleteMessageData(message);
+    setShowDeleteConfirmModal(true);
   };
 
   const handleForward = (message: Message) => {
@@ -1227,6 +1227,12 @@ export default function ChatScreen() {
     const showAnonymous = item.isAnonymous && !isMyMessage;
     const displayName = showAnonymous ? 'Anonymous' : item.sender.username;
     const displayPhoto = showAnonymous ? undefined : item.sender.profilePhoto;
+    const repliedMessage = item.replyTo;
+    const repliedAttachment = repliedMessage?.attachment;
+    const replyText = repliedMessage?.content?.trim()
+      || (repliedAttachment
+        ? `Attachment${typeof repliedAttachment === 'object' && repliedAttachment.fileName ? `: ${repliedAttachment.fileName}` : ''}`
+        : 'Message unavailable');
 
     const messageContent = (
       <View style={[styles.messageContainer, isMyMessage ? styles.myMessageContainer : styles.otherMessageContainer, item._id === highlightedMessageId && styles.highlightedMessage]}>
@@ -1246,15 +1252,15 @@ export default function ChatScreen() {
           </View>
         )}
         <TouchableOpacity onLongPress={() => showMessageOptions(item)} style={[styles.bubble, { backgroundColor: isMyMessage ? myMessageColor : otherMessageColor }]}>
-           {item.replyTo && item.replyTo.sender && (
-             <TouchableOpacity onPress={() => handleReplyPress(item.replyTo!._id)} activeOpacity={0.7}>
+           {repliedMessage && (
+             <TouchableOpacity onPress={() => handleReplyPress(repliedMessage._id)} activeOpacity={0.7}>
                <View style={[styles.replyContainer, { backgroundColor: isMyMessage ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.1)' }]}>
                  <View style={styles.replyHeader}>
                    <ThemedText style={[styles.replyLabel, { color: isMyMessage ? white : primaryColor }]}>
-                     Replying to {item.replyTo.sender.username}
+                     Replying to {repliedMessage.sender?.username || 'Unknown'}
                    </ThemedText>
-                    {item.replyTo.attachment && (() => {
-                      let attachment: any = item.replyTo.attachment;
+                    {repliedAttachment && (() => {
+                      let attachment: any = repliedAttachment;
                       if (typeof attachment === 'string') {
                         try { attachment = JSON.parse(attachment); } catch (e) { return null; }
                       }
@@ -1281,7 +1287,7 @@ export default function ChatScreen() {
                     })()}
                  </View>
                  <ThemedText style={[styles.replyText, { color: isMyMessage ? white : textColor }]}>
-                   {item.replyTo.content.length > 50 ? item.replyTo.content.substring(0, 50) + '...' : item.replyTo.content}
+                   {replyText.length > 50 ? `${replyText.substring(0, 50)}...` : replyText}
                  </ThemedText>
                </View>
              </TouchableOpacity>
@@ -1291,7 +1297,11 @@ export default function ChatScreen() {
               {displayName}
             </ThemedText>
           )}
-          {!!item.content && (
+          {item.isDeleted ? (
+            <ThemedText style={{ color: isMyMessage ? white : lightTextColor, fontStyle: 'italic' }}>
+              Message deleted
+            </ThemedText>
+          ) : !!item.content && (
             <ThemedText style={{
               color: isMyMessage ? white : textColor,
               fontSize: getFontSize(),
@@ -1300,7 +1310,7 @@ export default function ChatScreen() {
               {item.content}
             </ThemedText>
           )}
-          {item.attachment && renderAttachment(item.attachment, item._id)}
+          {!item.isDeleted && item.attachment && renderAttachment(item.attachment, item._id)}
           <View style={styles.messageFooter}>
             <ThemedText style={[styles.timestamp, { color: isMyMessage ? white + '99' : lightTextColor }]}>
               {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -1462,10 +1472,13 @@ export default function ChatScreen() {
                 <IconSymbol name="arrowshape.turn.up.left" size={20} color={primaryColor} />
                 <View style={styles.replyPreviewText}>
                   <ThemedText style={{ color: primaryColor, fontFamily: typography.families.bold }}>
-                    Replying to {replyTo.sender.username}
+                    Replying to {replyTo.sender?.username || 'Unknown'}
                   </ThemedText>
                   <ThemedText style={{ color: textColor }}>
-                    {replyTo.content.length > 50 ? replyTo.content.substring(0, 50) + '...' : replyTo.content}
+                    {(replyTo.content?.trim()
+                      || (replyTo.attachment
+                        ? `Attachment${typeof replyTo.attachment === 'object' && replyTo.attachment.fileName ? `: ${replyTo.attachment.fileName}` : ''}`
+                        : 'Message unavailable')).slice(0, 50)}
                   </ThemedText>
                 </View>
                 <TouchableOpacity onPress={() => setReplyTo(null)} style={styles.cancelReply}>
@@ -1708,7 +1721,10 @@ export default function ChatScreen() {
         const isSent = deleteMessageData.sender._id === user?._id;
         const otherParticipant = chat?.participants?.find((p: any) => p._id !== user?._id);
         const isRead = otherParticipant && deleteMessageData.readBy?.some((id: string) => id === otherParticipant._id);
-        const canDeleteForEveryone = isSent && !isRead;
+        const isGroupAdmin = !!chat?.isGroupChat && chat.admin?.toString() === user?._id;
+        const canDeleteForEveryone = isSent && (
+          chat?.isGroupChat ? isGroupAdmin : !isRead
+        );
 
         return (
           <View style={StyleSheet.absoluteFill}>

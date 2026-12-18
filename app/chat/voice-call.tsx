@@ -2,9 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Alert, NativeModules, Platform, PermissionsAndroid } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { MediaStream, MediaStreamTrack, RTCPeerConnection, RTCSessionDescription, mediaDevices } from 'react-native-webrtc';
-import { setAudioModeAsync } from 'expo-audio';
-import { joinChat, sendVoiceCallOffer, sendVoiceCallAnswer, sendVoiceCallEnd, sendCallLog, onVoiceCallAnswer, onVoiceCallEnd, offVoiceCallAnswer, offVoiceCallEnd } from '@/utils/socket';
+import { MediaStream, MediaStreamTrack, RTCPeerConnection, RTCIceCandidate, RTCSessionDescription, mediaDevices } from 'react-native-webrtc';
+import { setAudioModeAsync, requestRecordingPermissionsAsync } from 'expo-audio';
+import { joinChat, sendVoiceCallOffer, sendVoiceCallAnswer, sendVoiceCallIceCandidate, sendVoiceCallEnd, sendCallLog, onVoiceCallAnswer, onVoiceCallIceCandidate, onVoiceCallEnd, offVoiceCallAnswer, offVoiceCallIceCandidate, offVoiceCallEnd } from '@/utils/socket';
 import InCallManager from 'react-native-incall-manager';
 import { useAuth } from '@/contexts/AuthContext';
 import { IconSymbol } from '@/components/ui/icon-symbol';
@@ -16,10 +16,10 @@ import { spacing, typography } from '@/constants/design-tokens';
 import CallService from '@/utils/call-service';
 import { OptimizedStorageImage } from '@/components/optimized-storage-image';
 
-async function waitForIceGathering(peerConnection: RTCPeerConnection): Promise<void> {
-  if (peerConnection.iceGatheringState === 'complete') return;
+async function waitForIceGathering(peerConnection: RTCPeerConnection): Promise<boolean> {
+  if (peerConnection.iceGatheringState === 'complete') return true;
 
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<boolean>((resolve) => {
     let timeout: ReturnType<typeof setTimeout>;
     const cleanup = () => {
       clearTimeout(timeout);
@@ -28,13 +28,13 @@ async function waitForIceGathering(peerConnection: RTCPeerConnection): Promise<v
     const onStateChange = () => {
       if (peerConnection.iceGatheringState !== 'complete') return;
       cleanup();
-      resolve();
+      resolve(true);
     };
 
     peerConnection.onicegatheringstatechange = onStateChange;
     timeout = setTimeout(() => {
       peerConnection.onicegatheringstatechange = null;
-      reject(new Error('Timed out gathering call connection candidates.'));
+      resolve(false);
     }, 15000);
 
     onStateChange();
@@ -42,7 +42,7 @@ async function waitForIceGathering(peerConnection: RTCPeerConnection): Promise<v
 }
 
 export default function VoiceCallScreen() {
-  const { chatId, name, image, offer: offerString } = useLocalSearchParams();
+  const { chatId, name, image, offer: offerString, callId: callIdParam } = useLocalSearchParams();
   const { user } = useAuth();
   const router = useRouter();
   const [localStream, setLocalStream] = useState<any>(null);
@@ -59,6 +59,11 @@ export default function VoiceCallScreen() {
   const callConnectedRef = useRef(false);
   const callDurationRef = useRef(0);
   const callLogSentRef = useRef(false);
+  const pendingIceCandidatesRef = useRef<any[]>([]);
+  const hasHungUpRef = useRef(false);
+  const callIdRef = useRef<string>(
+    (callIdParam as string) || `call-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
 
   const primaryColor = useThemeColor('primary');
   const backgroundColor = useThemeColor('background');
@@ -105,12 +110,22 @@ export default function VoiceCallScreen() {
         return false;
       }
     }
+    if (Platform.OS === 'ios') {
+      try {
+        const { status } = await requestRecordingPermissionsAsync();
+        return status === 'granted';
+      } catch (error) {
+        console.error('Failed to request iOS microphone permission:', error);
+        return false;
+      }
+    }
     return true;
   };
 
   useEffect(() => {
     const handleCallStart = async () => {
-        try {
+          let setupStage = 'loading call configuration';
+          try {
             // Fetch TURN credentials dynamically
             let iceServers = [
                 { urls: 'stun:stun.l.google.com:19302' },
@@ -136,10 +151,11 @@ export default function VoiceCallScreen() {
               return;
             }
 
+            setupStage = 'configuring call audio';
             await setAudioModeAsync({
               allowsRecording: true,
               playsInSilentMode: true,
-              interruptionMode: 'doNotMix',
+              interruptionMode: 'mixWithOthers',
               shouldPlayInBackground: true,
             });
 
@@ -153,6 +169,12 @@ export default function VoiceCallScreen() {
             const pc = new RTCPeerConnection({ iceServers });
             pcRef.current = pc;
 
+            pc.onicecandidate = (event: { candidate: RTCIceCandidate | null }) => {
+                if (event.candidate) {
+                    sendVoiceCallIceCandidate(chatId as string, event.candidate.toJSON(), callIdRef.current);
+                }
+            };
+
             pc.oniceconnectionstatechange = () => {
                 const state = pc.iceConnectionState;
                 console.log('[VoiceCall] ICE connection state:', state);
@@ -164,6 +186,7 @@ export default function VoiceCallScreen() {
                     hangUp('failed');
                 }
             };
+            setupStage = 'accessing microphone';
             const stream = await mediaDevices.getUserMedia({ audio: true, video: false });
             localStreamRef.current = stream;
             setLocalStream(stream);
@@ -185,30 +208,51 @@ export default function VoiceCallScreen() {
 
             if (offerString) { // Receiver of the call
                 setCallStatus('Connecting...');
+                setupStage = 'applying incoming call offer';
                 const offer = JSON.parse(offerString as string);
                 await pc.setRemoteDescription(new RTCSessionDescription(offer));
+                while (pendingIceCandidatesRef.current.length > 0) {
+                  const candidate = pendingIceCandidatesRef.current.shift();
+                  try {
+                    await pc.addIceCandidate(new RTCIceCandidate(candidate));
+                  } catch (error) {
+                    console.error('Failed to add buffered voice call ICE candidate:', error);
+                  }
+                }
                 
+                setupStage = 'creating call answer';
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
-                await waitForIceGathering(pc);
+                setupStage = 'gathering connection candidates for answer';
+                const gatheringCompleted = await waitForIceGathering(pc);
                 const gatheredAnswer = pc.localDescription?.toJSON();
                 if (!gatheredAnswer) throw new Error('Could not create the call answer.');
-                sendVoiceCallAnswer(chatId as string, gatheredAnswer);
+                if (!gatheringCompleted) {
+                  console.warn('[VoiceCall] ICE gathering timed out; sending the answer with currently available candidates.');
+                }
+                setupStage = 'sending call answer';
+                sendVoiceCallAnswer(chatId as string, gatheredAnswer, callIdRef.current);
                 setCallStatus('Connecting...');
 
             } else { // Caller
                 setCallStatus('Preparing call...');
+                setupStage = 'creating call offer';
                 const offer = await pc.createOffer();
                 await pc.setLocalDescription(offer);
-                await waitForIceGathering(pc);
+                setupStage = 'gathering connection candidates for offer';
+                const gatheringCompleted = await waitForIceGathering(pc);
                 const gatheredOffer = pc.localDescription?.toJSON();
                 if (!gatheredOffer) throw new Error('Could not create the call offer.');
+                if (!gatheringCompleted) {
+                  console.warn('[VoiceCall] ICE gathering timed out; sending the offer with currently available candidates.');
+                }
 
+                setupStage = 'sending call offer';
                 sendVoiceCallOffer(chatId as string, gatheredOffer, {
                     _id: user?._id,
                     username: user?.username,
                     profilePhoto: user?.profilePhoto
-                });
+                }, callIdRef.current);
                 setCallStatus('Ringing...');
                 CallService.startOutgoingRingback();
 
@@ -220,20 +264,25 @@ export default function VoiceCallScreen() {
                 }, 60000) as unknown as number;
             }
         } catch (error) {
-            console.error('Failed to start call:', error);
-            Alert.alert('Error', 'Failed to access microphone or start call.');
+            const details = error instanceof Error ? error.message : String(error);
+            console.error(`Failed to start call while ${setupStage}:`, error);
+            Alert.alert('Call setup failed', `Could not proceed while ${setupStage}.\n\n${details}`);
             hangUp('failed');
         }
     };
     
     handleCallStart();
 
-    const onEnd = () => hangUp('ended');
+    const onEnd = (data?: { callId?: string }) => {
+      if (data?.callId && data.callId !== callIdRef.current) return;
+      hangUp('ended');
+    };
 
     onVoiceCallEnd(onEnd);
 
     if (!offerString) { // Only caller listens for answers
-        const onAnswer = async ({ answer }: { answer: any }) => {
+        const onAnswer = async ({ answer, callId }: { answer: any; callId?: string }) => {
+            if (callId && callId !== callIdRef.current) return;
             if (pcRef.current && pcRef.current.signalingState === 'have-local-offer' && !answerProcessedRef.current) {
                 answerProcessedRef.current = true;
                 if (callTimeoutRef.current) {
@@ -243,6 +292,14 @@ export default function VoiceCallScreen() {
                 CallService.stopRinging();
                 try {
                  await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer));
+                 while (pendingIceCandidatesRef.current.length > 0) {
+                   const candidate = pendingIceCandidatesRef.current.shift();
+                   try {
+                     await pcRef.current.addIceCandidate(new RTCIceCandidate(candidate));
+                   } catch (error) {
+                     console.error('Failed to add buffered voice call ICE candidate:', error);
+                   }
+                 }
                  setCallStatus('Connecting...');
                  if (pcRef.current.iceConnectionState === 'connected' || pcRef.current.iceConnectionState === 'completed') {
                    callConnectedRef.current = true;
@@ -257,10 +314,29 @@ export default function VoiceCallScreen() {
         onVoiceCallAnswer(onAnswer);
     }
 
+    const onIceCandidate = async ({ candidate, callId }: { candidate: any; callId?: string }) => {
+      if (callId && callId !== callIdRef.current) return;
+      const pc = pcRef.current;
+      if (!pc || !candidate) return;
+
+      if (!pc.remoteDescription) {
+        pendingIceCandidatesRef.current.push(candidate);
+        return;
+      }
+
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (error) {
+        console.error('Failed to add voice call ICE candidate:', error);
+      }
+    };
+    onVoiceCallIceCandidate(onIceCandidate);
+
     return () => {
       CallService.stopRinging();
       offVoiceCallAnswer();
-      offVoiceCallEnd();
+      offVoiceCallIceCandidate();
+      offVoiceCallEnd(onEnd);
 
       try {
         if (InCallManager && inCallManagerStarted.current) {
@@ -284,6 +360,8 @@ export default function VoiceCallScreen() {
 
   function hangUp(status = 'ended') {
     CallService.stopRinging();
+    if (hasHungUpRef.current) return;
+    hasHungUpRef.current = true;
     setCallStatus(`Call ${status}`);
 
     if (callTimeoutRef.current) {
@@ -330,7 +408,7 @@ export default function VoiceCallScreen() {
     setRemoteStream(null);
 
     if (status !== 'ended') { // Avoid sending end event if call was ended by other party
-        sendVoiceCallEnd(chatId as string);
+        sendVoiceCallEnd(chatId as string, callIdRef.current);
     }
 
     CallService.onEndCall({ callUUID: (CallService as any).currentCallId });

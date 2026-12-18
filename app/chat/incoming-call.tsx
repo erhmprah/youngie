@@ -11,13 +11,24 @@ import { spacing, typography } from '@/constants/design-tokens';
 import { OptimizedStorageImage } from '@/components/optimized-storage-image';
 
 export default function IncomingCallScreen() {
-  const { offer, caller, chatId } = useLocalSearchParams();
+  const { offer, caller, chatId, callId } = useLocalSearchParams();
   const router = useRouter();
   const socket = getSocket();
   const timeoutRef = useRef<number | null>(null);
 
-  const parsedOffer = JSON.parse(offer as string);
-  const parsedCaller = JSON.parse(caller as string);
+  let parsedOffer: any = null;
+  let parsedCaller: any = null;
+  try {
+    parsedOffer = typeof offer === 'string' ? JSON.parse(offer) : null;
+  } catch (error) {
+    console.error('Failed to parse incoming voice call offer:', error);
+  }
+  try {
+    parsedCaller = typeof caller === 'string' ? JSON.parse(caller) : {};
+  } catch (error) {
+    console.error('Failed to parse incoming voice call caller:', error);
+    parsedCaller = {};
+  }
 
   const primaryColor = useThemeColor('primary');
   const errorColor = useThemeColor('error');
@@ -33,7 +44,8 @@ export default function IncomingCallScreen() {
     }, 60000) as unknown as number;
 
     // Handle call ended by caller
-    const handleCallEnd = () => {
+    const handleCallEnd = (data?: { callId?: string }) => {
+      if (data?.callId && callId && data.callId !== callId) return;
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current);
         timeoutRef.current = null;
@@ -50,11 +62,16 @@ export default function IncomingCallScreen() {
         timeoutRef.current = null;
       }
       CallService.stopRinging();
-      offVoiceCallEnd();
+      offVoiceCallEnd(handleCallEnd);
     };
-  }, [router, chatId]);
+  }, [router, chatId, callId]);
 
   const acceptCall = () => {
+    if (!parsedOffer) {
+      CallService.cancelIncomingCall();
+      router.back();
+      return;
+    }
     CallService.cancelIncomingCall();
     router.replace({
       pathname: '/chat/voice-call',
@@ -63,6 +80,7 @@ export default function IncomingCallScreen() {
         name: parsedCaller.username,
         image: parsedCaller.profilePhoto,
         offer: offer as string, // Pass the offer to the call screen
+        callId: callId as string,
       },
     });
   };
@@ -70,7 +88,7 @@ export default function IncomingCallScreen() {
   function declineCall() {
     CallService.cancelIncomingCall();
     // Notify the caller that the call was declined
-    socket?.emit('voice-call-end', { chatId });
+    socket?.emit('voice-call-end', { chatId, callId });
     router.back();
   }
 

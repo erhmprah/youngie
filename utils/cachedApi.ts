@@ -355,10 +355,13 @@ const CHAT_UNREAD_COUNT_KEY = 'chat_unread_count';
 
 export const cachedChatAPI = {
   /**
-   * Get unread chat count with caching
+   * Get unread chat count, optionally bypassing the cached total.
    */
-  getUnreadCount: async () => {
+  getUnreadCount: async (force = false) => {
     const cacheKey = CHAT_UNREAD_COUNT_KEY;
+    if (force) {
+      await cacheService.remove(cacheKey);
+    }
     const { data: cachedData, isExpired } = await cacheService.get(cacheKey);
     
     if (cachedData && !isExpired) {

@@ -74,15 +74,18 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // Configure notification handling behavior
 Notifications.setNotificationHandler({
   handleNotification: async notification => {
-    const isForegroundIncomingCall =
+    const notificationType = notification.request.content.data?.type;
+    const isForegroundNotification =
       AppState.currentState === 'active' &&
-      notification.request.content.data?.type === 'incoming-call';
+      (notificationType === 'incoming-call' ||
+        notificationType === 'message' ||
+        notificationType === 'new-message');
 
     return {
-      shouldPlaySound: !isForegroundIncomingCall,
-      shouldSetBadge: !isForegroundIncomingCall,
-      shouldShowBanner: !isForegroundIncomingCall,
-      shouldShowList: !isForegroundIncomingCall,
+      shouldPlaySound: !isForegroundNotification,
+      shouldSetBadge: !isForegroundNotification,
+      shouldShowBanner: !isForegroundNotification,
+      shouldShowList: !isForegroundNotification,
     };
   },
 });
@@ -342,7 +345,7 @@ export function usePushNotifications() {
   // backend/services/push-notification.js). If this channel doesn't exist on
   // Android, the OS silently drops the notification — which is why chat
   // messages (and other backend pushes) never appear while local call
-  // notifications (using the 'incoming-calls' channel) do.
+  // notifications (using the 'incoming-calls-v2' channel) do.
   const setupNotificationChannels = useCallback(async (): Promise<void> => {
     if (Platform.OS !== 'android' || !Notifications?.setNotificationChannelAsync) {
       return;
@@ -355,6 +358,15 @@ export function usePushNotifications() {
         lightColor: '#FF231F7C',
         sound: undefined,
         showBadge: true,
+      });
+      await Notifications.setNotificationChannelAsync('incoming-calls-v2', {
+        name: 'Incoming Calls',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#FF231F7C',
+        sound: 'ringtone.mp3',
+        showBadge: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
     } catch (error) {
       console.error('❌ Error setting up notification channels:', error);
